@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -105,15 +106,34 @@ async def _dishes_by_restaurant(session: AsyncSession, ids: list[str]) -> dict[s
     return grouped
 
 
+_QUERY_STOPWORDS = {
+    "a", "an", "the", "me", "some", "something", "anything", "food", "order",
+    "please", "want", "need", "get", "i", "for", "with", "and", "or", "under",
+    "near", "in", "of", "to", "is", "it",
+}
+
+
+def _query_terms(query: str | None) -> list[str]:
+    if not query:
+        return []
+    terms = [
+        term
+        for term in re.findall(r"[a-z0-9]+", query.lower())
+        if len(term) >= 2 and term not in _QUERY_STOPWORDS
+    ]
+    return terms or [query.lower().strip()]
+
+
 def _best_matches(dishes: list[DishOut], query: str | None) -> list[DishOut]:
-    query = (query or "").lower().strip()
+    terms = _query_terms(query)
+
+    def match_count(name: str) -> int:
+        lowered = name.lower()
+        return sum(1 for term in terms if term in lowered)
+
     return sorted(
         dishes,
-        key=lambda dish: (
-            0 if query and query in dish.name.lower() else 1,
-            dish.price,
-            -dish.spice_level,
-        ),
+        key=lambda dish: (-match_count(dish.name) if terms else 0, dish.price, -dish.spice_level),
     )[:3]
 
 
@@ -142,6 +162,7 @@ async def search_restaurants(
     )
     grouped = await _dishes_by_restaurant(session, [r.id for r in restaurants])
     query = (q or "").lower().strip()
+    terms = _query_terms(q)
     candidates: list[tuple[RestaurantOut, int, float]] = []
 
     for restaurant in restaurants:
@@ -170,14 +191,19 @@ async def search_restaurants(
             continue
 
         score = 0
-        if query:
-            if query in restaurant.name.lower():
-                score += 4
-            if query in restaurant.cuisine.lower():
-                score += 3
-            if query in sanitize_untrusted_text(restaurant.description).lower():
-                score += 2
-            score += min(sum(1 for dish in filtered if query in dish.name.lower()), 3)
+        if terms:
+            restaurant_name = restaurant.name.lower()
+            restaurant_cuisine = restaurant.cuisine.lower()
+            restaurant_description = sanitize_untrusted_text(restaurant.description).lower()
+            dish_names = [dish.name.lower() for dish in filtered]
+            for term in terms:
+                if term in restaurant_name:
+                    score += 4
+                if term in restaurant_cuisine:
+                    score += 3
+                if term in restaurant_description:
+                    score += 2
+                score += min(sum(1 for name in dish_names if term in name), 3)
             if score == 0:
                 continue
 

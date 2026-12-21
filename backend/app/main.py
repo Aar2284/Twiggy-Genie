@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,10 +11,22 @@ from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 
 from app.config import settings
+from app.db import engine
+from app.mcp.server import create_mcp_asgi_app, mcp
 from app.schemas.common import ApiError
-from app.routers import auth, cart, catalog, eval, health, orders, profile
+from app.routers import auth, cart, catalog, chat, eval, health, orders, profile
 
-app = FastAPI(title=settings.app_name, version=settings.app_version)
+mcp_http_app = create_mcp_asgi_app()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+    await engine.dispose()
+
+
+app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -53,3 +67,7 @@ app.include_router(eval.router)
 app.include_router(catalog.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
+app.include_router(chat.router)
+
+# Mounted last so all /api routes and /docs keep precedence; inner MCP route is /mcp (no 307).
+app.mount("/", mcp_http_app)
