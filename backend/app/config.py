@@ -1,1 +1,65 @@
 """Application settings loaded from environment (pydantic-settings)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """All backend configuration; env var names are case-insensitive (DATABASE_URL -> database_url)."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "Twiggy Genie API"
+    app_version: str = "1.0.0"
+
+    # Database + auth (required; fail fast if missing)
+    database_url: str
+    jwt_secret: str
+    jwt_ttl_hours: int = 168
+
+    # CORS
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origin_regex: str | None = r"https://.*\.vercel\.app"
+
+    # LLM (OpenAI-compatible provider)
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_api_key: str = ""
+    llm_model: str = "llama-3.3-70b-versatile"
+    llm_input_cost_per_mtok: float = 0.59
+    llm_output_cost_per_mtok: float = 0.79
+
+    # Orders / guardrails
+    confirmation_ttl_seconds: int = 600
+    over_budget_threshold_inr: float = 2000
+    delivery_fee_inr: float = 0
+
+    # Order lifecycle simulator (compressed real-time seconds per stage)
+    sim_accept_seconds: int = 15
+    sim_prepare_seconds: int = 15
+    sim_out_seconds: int = 20
+    sim_deliver_seconds: int = 30
+
+    # ETA model
+    avg_speed_kmph: float = 25.0
+    road_factor: float = 1.2
+    pickup_buffer_minutes: int = 2
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
