@@ -6,6 +6,15 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+CITY_CENTERS: dict[str, tuple[float, float]] = {
+    "Bengaluru": (12.9716, 77.5946),
+    "Mumbai": (19.0760, 72.8777),
+    "Delhi": (28.6139, 77.2090),
+    "Hyderabad": (17.3850, 78.4867),
+    "Chennai": (13.0827, 80.2707),
+    "Pune": (18.5204, 73.8567),
+}
+
 
 class Settings(BaseSettings):
     """All backend configuration; env var names are case-insensitive (DATABASE_URL -> database_url)."""
