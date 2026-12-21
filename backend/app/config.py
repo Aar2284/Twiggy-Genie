@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CITY_CENTERS: dict[str, tuple[float, float]] = {
@@ -31,7 +32,7 @@ class Settings(BaseSettings):
 
     # Database + auth (required; fail fast if missing)
     database_url: str
-    jwt_secret: str
+    jwt_secret: str = Field(min_length=32)
     jwt_ttl_hours: int = 168
 
     # CORS

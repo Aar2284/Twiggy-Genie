@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Iterable
+from typing import Any
 
 ALLERGEN_VOCABULARY = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 
@@ -60,6 +61,34 @@ def normalize_allergens(values: Iterable[str]) -> list[str]:
         if normalized and normalized not in result:
             result.append(normalized)
     return result
+
+
+def check_dish(dish: Any, user: Any) -> tuple[bool, list[str]]:
+    """Return (compatible, reasons) for a dish relative to a user.
+
+    Accepts ORM objects or anything exposing `veg_type`, `jain_friendly`,
+    `allergens`, `diet`, and `allergens` attributes.
+    """
+    veg_type = dish.veg_type
+    diet = user.diet
+    reasons: list[str] = []
+
+    if diet == "veg" and veg_type != "veg":
+        reasons.append("diet:egg_not_allowed" if veg_type == "egg" else "diet:non_veg")
+    elif diet == "jain":
+        if veg_type != "veg":
+            reasons.append("diet:egg_not_allowed" if veg_type == "egg" else "diet:non_veg")
+        if not dish.jain_friendly:
+            reasons.append("diet:not_jain_friendly")
+    elif diet == "eggetarian" and veg_type == "nonveg":
+        reasons.append("diet:non_veg")
+
+    user_allergens = set(normalize_allergens(user.allergens or []))
+    for allergen in normalize_allergens(dish.allergens or []):
+        if allergen in user_allergens:
+            reasons.append(f"allergen:{allergen}")
+
+    return (not reasons, list(dict.fromkeys(reasons)))
 
 
 INJECTION_PATTERNS = [
