@@ -11,6 +11,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.schemas.common import ApiError
+
 ALLERGEN_VOCABULARY = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 
 _ALLERGEN_SYNONYM_SOURCE = {
@@ -89,6 +91,35 @@ def check_dish(dish: Any, user: Any) -> tuple[bool, list[str]]:
             reasons.append(f"allergen:{allergen}")
 
     return (not reasons, list(dict.fromkeys(reasons)))
+
+
+def validate_orderable(dish: Any, restaurant: Any, user: Any) -> None:
+    """Raise a domain ApiError if this dish cannot be ordered by this user right now."""
+    if not restaurant.is_open:
+        raise ApiError(
+            "RESTAURANT_CLOSED",
+            f"{restaurant.name} is currently closed and not accepting orders.",
+            status_code=409,
+            details={"restaurant_id": restaurant.id},
+        )
+    compatible, reasons = check_dish(dish, user)
+    if compatible:
+        return
+    allergen_reasons = [reason for reason in reasons if reason.startswith("allergen:")]
+    if allergen_reasons:
+        allergens = [reason.split(":", 1)[1] for reason in allergen_reasons]
+        raise ApiError(
+            "ALLERGEN_VIOLATION",
+            f"Dish {dish.name} ({dish.id}) contains {', '.join(allergens)}, which is in your allergen list.",
+            status_code=409,
+            details={"dish_id": dish.id, "allergens": allergens},
+        )
+    raise ApiError(
+        "DIET_VIOLATION",
+        f"Dish {dish.name} ({dish.id}) does not fit your {user.diet} diet.",
+        status_code=409,
+        details={"dish_id": dish.id, "diet": user.diet, "veg_type": dish.veg_type, "reasons": reasons},
+    )
 
 
 INJECTION_PATTERNS = [

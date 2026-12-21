@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 
 from app.config import settings
 from app.schemas.common import ApiError
-from app.routers import auth, catalog, eval, health, profile
+from app.routers import auth, cart, catalog, eval, health, orders, profile
 
 app = FastAPI(title=settings.app_name, version=settings.app_version)
 
@@ -51,3 +51,5 @@ app.include_router(auth.router)
 app.include_router(profile.router)
 app.include_router(eval.router)
 app.include_router(catalog.router)
+app.include_router(cart.router)
+app.include_router(orders.router)
