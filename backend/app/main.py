@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -15,6 +17,28 @@ from app.db import engine
 from app.mcp.server import create_mcp_asgi_app, mcp
 from app.schemas.common import ApiError
 from app.routers import auth, cart, catalog, chat, eval, health, orders, profile
+
+
+def configure_logging() -> None:
+    """Structured key=value logs; callers only log tool/model/error metadata, never tokens or prompts."""
+    root = logging.getLogger()
+    if not root.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(
+            logging.Formatter("ts=%(asctime)s level=%(levelname)s logger=%(name)s msg=%(message)s")
+        )
+        root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+configure_logging()
+logger = logging.getLogger("twiggy")
+logger.info(
+    "startup llm_primary_base=%s llm_primary_model=%s llm_fallback_model=%s",
+    settings.llm_base_url,
+    settings.llm_model,
+    settings.llm_fallback_model or "-",
+)
 
 mcp_http_app = create_mcp_asgi_app()
 
