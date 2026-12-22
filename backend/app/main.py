@@ -60,6 +60,18 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     )
 
 
+@app.get("/", include_in_schema=False)
+async def root() -> dict:
+    return {
+        "name": settings.app_name,
+        "version": settings.app_version,
+        "status": "ok",
+        "health": "/api/health",
+        "docs": "/docs",
+        "mcp": "/mcp",
+    }
+
+
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(profile.router)

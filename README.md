@@ -123,5 +123,5 @@ Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes
 
 - Used AI assistant for repository scaffolding, implementation of the FastAPI/SQLAlchemy/MCP/agent backend, pytest suite creation, and provider configuration.
 - Every change was verified locally: `pytest` against the real Neon Postgres database, official MCP client end-to-end checks, live Z.AI key streaming check (~1s with thinking disabled), secret scan excluding gitignored `.env`.
-- Gemini fallback key currently fails live check with HTTP 401; it needs a freshly issued AI Studio API key (`AIza...`) before fallback can be used. Primary Z.AI provider (`glm-4.5-flash`) works.
+- Live LLM key checks pass for both providers: Z.AI `glm-4.5-flash` (primary) and Gemini `gemini-3.5-flash-lite` (fallback, valid `AIza...` key) via `pytest -m live tests/test_llm_keys.py -s`.
 - Keep this log updated as frontend, evals, and deployment progress.

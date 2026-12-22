@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 from app.db import AsyncSessionLocal
 from app.mcp.tools import register_tools
@@ -21,6 +22,8 @@ mcp = FastMCP(
     streamable_http_path="/mcp",
     stateless_http=True,
     json_response=True,
+    # Deployed behind Render (Host: *.onrender.com); bearer auth is enforced by McpAuthMiddleware.
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     instructions=(
         "Twiggy food delivery tools for the authenticated user. Ordering flow: search_restaurants/get_menu "
         "-> add_to_cart -> preview_order (server returns a confirmation_id) -> show the preview and wait for "
