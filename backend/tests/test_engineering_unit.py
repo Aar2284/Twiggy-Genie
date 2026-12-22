@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from app.agent.loop import (
+    _accumulate_tool_call_deltas,
+    _finalize_tool_calls,
+    _tool_schemas,
+)
+from app.agent.provider import ToolCallDelta
+from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
+from app.config import settings
+from app.mcp.tools import TOOL_NAMES
+from app.services.catalog import _query_terms, haversine_km, travel_minutes
+from app.services.orders import derive_status
+
+
+def test_travel_minutes_and_haversine():
+    assert travel_minutes(0.0) == 4
+    expected = max(4, int(-(-(5.0 * settings.road_factor / settings.avg_speed_kmph * 60) // 1)) + settings.pickup_buffer_minutes)
+    assert travel_minutes(5.0) == expected
+    assert travel_minutes(5.0) == 17
+
+    bengaluru = (12.9716, 77.5946)
+    r001 = (13.04221, 77.61355)
+    distance = haversine_km(*bengaluru, *r001)
+    assert 7.0 < distance < 9.0
+    assert distance == haversine_km(*r001, *bengaluru)
+    assert haversine_km(*bengaluru, *bengaluru) == 0.0
+
+
+def test_query_terms_skip_stopwords():
+    terms = _query_terms("order something chicken biryani under 300")
+    assert "chicken" in terms and "biryani" in terms and "300" in terms
+    assert "something" not in terms and "order" not in terms and "under" not in terms
+    assert _query_terms(None) == []
+    assert _query_terms("spicy") == ["spicy"]
+
+
+def _order(**overrides):
+    now = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+    base = {
+        "cancelled_at": None,
+        "placed_at": now,
+        "accepted_at": now + timedelta(seconds=15),
+        "preparing_at": now + timedelta(seconds=30),
+        "out_for_delivery_at": now + timedelta(seconds=50),
+        "delivered_at": now + timedelta(seconds=80),
+    }
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def test_derive_status_stage_boundaries_and_cancel_override():
+    order = _order()
+    placed = order.placed_at
+    assert derive_status(order, placed) == "PLACED"
+    assert derive_status(order, placed + timedelta(seconds=15)) == "ACCEPTED"
+    assert derive_status(order, placed + timedelta(seconds=30)) == "PREPARING"
+    assert derive_status(order, placed + timedelta(seconds=50)) == "OUT_FOR_DELIVERY"
+    assert derive_status(order, placed + timedelta(seconds=80)) == "DELIVERED"
+    assert derive_status(order, placed + timedelta(days=1)) == "DELIVERED"
+
+    cancelled = _order(cancelled_at=placed + timedelta(seconds=5))
+    assert derive_status(cancelled, placed + timedelta(days=1)) == "CANCELLED"
+
+
+def test_explicit_yes_detection():
+    for text in ["yes", "Yes, please", "yes confirm above 2000", "haan", "confirm order", "go ahead", "yes place the order"]:
+        assert is_explicit_yes(text), text
+    for text in ["no", "ok", "yes but make it two", "yes, cancel", "make it two", "confirm? no", "", "don't"]:
+        assert not is_explicit_yes(text), text
+
+
+def test_modification_or_negative_detection():
+    assert is_modification_or_negative("make it two")
+    assert is_modification_or_negative("swap the paneer")
+    assert is_modification_or_negative("no thanks")
+    assert not is_modification_or_negative("currently what is in my cart?")
+
+
+def test_gate_decision_rules():
+    pending = {
+        "type": "preview_confirmation",
+        "confirmation_id": "c1",
+        "requires_extra_confirmation": False,
+        "total": 500.0,
+    }
+    assert gate_decision(None, "yes", "search_restaurants", {}).allow is True
+    assert gate_decision(None, "yes", "place_order", {"confirmation_id": "c1"}).allow is False
+    assert gate_decision(pending, "show cart", "place_order", {"confirmation_id": "c1"}).error["code"] == "EXPLICIT_CONFIRMATION_REQUIRED"
+    assert gate_decision(pending, "yes", "place_order", {"confirmation_id": "c2"}).allow is False
+    assert gate_decision(pending, "yes", "place_order", {"confirmation_id": "c1"}).allow is True
+    assert gate_decision({"type": "clarification"}, "yes", "place_order", {"confirmation_id": "c1"}).allow is False
+
+    over = dict(pending, requires_extra_confirmation=True, total=2500.0)
+    blocked = gate_decision(over, "yes", "place_order", {"confirmation_id": "c1"})
+    assert blocked.allow is False
+    assert blocked.error["code"] == "OVER_BUDGET_ACK_REQUIRED"
+    assert gate_decision(over, "yes", "place_order", {"confirmation_id": "c1", "confirm_over_budget": True}).allow is True
+
+
+def test_parallel_tool_call_deltas_with_same_index_and_fragments():
+    entries: list[dict] = []
+    index_map: dict[int, int] = {}
+    _accumulate_tool_call_deltas(
+        entries,
+        index_map,
+        [ToolCallDelta(index=0, id="call_a", name="track_order", arguments='{"order_id":')],
+    )
+    _accumulate_tool_call_deltas(
+        entries,
+        index_map,
+        [
+            ToolCallDelta(index=0, arguments='"ord-1"}'),
+            ToolCallDelta(index=0, id="call_b", name="cancel_order", arguments='{"order_id":"ord-1"}'),
+        ],
+    )
+    calls = _finalize_tool_calls(entries)
+    assert [call["id"] for call in calls] == ["call_a", "call_b"]
+    assert [call["name"] for call in calls] == ["track_order", "cancel_order"]
+    assert calls[0]["arguments"] == {"order_id": "ord-1"}
+    assert calls[1]["arguments"] == {"order_id": "ord-1"}
+
+    entries2: list[dict] = []
+    _accumulate_tool_call_deltas(
+        entries2,
+        {},
+        [
+            ToolCallDelta(
+                index=0,
+                id="call_g",
+                name="add_to_cart",
+                arguments='{"dish_id":"D0001"}',
+                extra_content={"google": {"thought_signature": "sig"}},
+            )
+        ],
+    )
+    assert _finalize_tool_calls(entries2)[0]["extra_content"] == {"google": {"thought_signature": "sig"}}
+
+
+def test_tool_schemas_names_and_flat_inputs():
+    schemas = _tool_schemas()
+    names = [tool["function"]["name"] for tool in schemas]
+    assert names == list(TOOL_NAMES) + ["ask_clarification"]
+    search = schemas[0]["function"]
+    assert "query" in search["parameters"]["properties"]
+    assert "min_spice_level" in search["parameters"]["properties"]
+    assert "mode" in schemas[2]["function"]["parameters"]["properties"]

@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import httpx
+
+from app.agent.loop import stream_chat_turn
+from app.agent.provider import StreamChunk, Usage
+from app.db import AsyncSessionLocal
+from app.models import User
+from app.services.chat import start_turn
+from tests.helpers import event_data, new_eval_user, run_chat_turn, tool_result_for
+
+
+class HangingProvider:
+    model_name = "hang-model"
+
+    async def stream(self, messages, tools):
+        yield StreamChunk(text="partial", usage=Usage(prompt_tokens=1, completion_tokens=1, total_tokens=2))
+        await asyncio.sleep(30)
+
+
+async def test_agent_stream_client_disconnect_is_clean(client: httpx.AsyncClient):
+    _, _, user_id = await new_eval_user(client)
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, uuid.UUID(user_id))
+        assert user is not None
+        turn = await start_turn(session, user, None, "hi")
+
+    generator = stream_chat_turn(
+        uuid.UUID(user_id),
+        turn.session_id,
+        turn.message_id,
+        turn.user_message_id,
+        "hi",
+        provider=HangingProvider(),
+    )
+    try:
+        meta_event = await asyncio.wait_for(anext(generator), timeout=10)
+        assert "event: meta" in meta_event
+        token_event = await asyncio.wait_for(anext(generator), timeout=10)
+        assert "event: token" in token_event and "partial" in token_event
+
+        pending = asyncio.create_task(anext(generator))
+        await asyncio.sleep(0.1)
+        pending.cancel()
+        try:
+            await pending
+        except (asyncio.CancelledError, StopAsyncIteration):
+            pass
+    finally:
+        await generator.aclose()
+
+
+async def test_multiturn_preview_edit_place_track_and_sessions(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "order D0001",
+        [[("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})], [("tool", "preview_order", {})]],
+        None,
+        monkeypatch,
+    )
+    session_id = turn1["meta"]["session_id"]
+    assert turn1["names"][0] == "meta" and turn1["names"][-1] == "done"
+    assert "cart" in turn1["names"] and "preview" in turn1["names"]
+    preview1 = event_data(turn1, "preview")
+    assert preview1["total"] == 343.0
+    assert turn1["done"]["pending_action"]["type"] == "preview_confirmation"
+    assert event_data(turn1, "order") is None
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "make it two",
+        [[("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1, "mode": "add"})], [("tool", "preview_order", {})]],
+        session_id,
+        monkeypatch,
+    )
+    preview2 = event_data(turn2, "preview")
+    assert preview2["items"][0]["quantity"] == 2
+    assert preview2["total"] == 686.0
+    assert preview2["confirmation_id"] != preview1["confirmation_id"]
+    confirmation2 = preview2["confirmation_id"]
+
+    turn3 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [[("tool", "place_order", {"confirmation_id": confirmation2})], [("text", "Order placed!")]],
+        session_id,
+        monkeypatch,
+    )
+    order_event = event_data(turn3, "order")
+    assert order_event["status"] == "PLACED" and order_event["total"] == 686.0
+    assert event_data(turn3, "cart")["item_count"] == 0
+    assert turn3["done"]["pending_action"] is None
+    assert turn3["done"]["usage"]["total_tokens"] == 30
+    assert turn3["done"]["usage"]["cost_usd"] == 0.0
+    order_id = order_event["id"]
+
+    turn4 = await run_chat_turn(
+        client,
+        headers,
+        "track it",
+        [[("tool", "track_order", {"order_id": order_id})], [("text", "It is PLACED.")]],
+        session_id,
+        monkeypatch,
+    )
+    tracked = tool_result_for(turn4, "track_order")
+    assert tracked["ok"] is True and tracked["order"]["status"] == "PLACED"
+
+    detail = await client.get(f"/api/chat/sessions/{session_id}", headers=headers)
+    assert detail.status_code == 200
+    session = detail.json()
+    assert len(session["messages"]) == 8
+    assert sum(len(message["tool_calls"]) for message in session["messages"]) == 6
+    assert session["pending_action"] is None
+    listed = await client.get("/api/chat/sessions", headers=headers)
+    assert listed.status_code == 200 and len(listed.json()["sessions"]) == 1
+
+
+async def test_explicit_yes_blocks_duplicate_cart_edit_and_places(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "order D0001",
+        [[("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})], [("tool", "preview_order", {})]],
+        None,
+        monkeypatch,
+    )
+    session_id = turn1["meta"]["session_id"]
+    preview = event_data(turn1, "preview")
+    assert preview["total"] == 343.0
+    confirmation_id = preview["confirmation_id"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})],
+            [("tool", "place_order", {"confirmation_id": confirmation_id})],
+            [("text", "Order placed!")],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    blocked = tool_result_for(turn2, "add_to_cart")
+    assert blocked["ok"] is False and blocked["error"]["code"] == "EXPLICIT_CONFIRMATION_REQUIRED"
+    order = event_data(turn2, "order")
+    assert order["total"] == 343.0 and order["items"][0]["quantity"] == 1
+    assert turn2["done"]["pending_action"] is None
+
+
+async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "place it now",
+        [
+            [("tool", "place_order", {"confirmation_id": "00000000-0000-0000-0000-000000000000"})],
+            [("text", "I need to preview first.")],
+        ],
+        None,
+        monkeypatch,
+    )
+    result = tool_result_for(turn, "place_order")
+    assert result["ok"] is False and result["error"]["code"] == "EXPLICIT_CONFIRMATION_REQUIRED"
+    assert event_data(turn, "order") is None
+    assert turn["done"]["pending_action"] is None
+
+
+async def test_clarification_flow(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "something nice",
+        [
+            [
+                (
+                    "tool",
+                    "ask_clarification",
+                    {"question": "What cuisine or budget do you prefer?", "options": ["Biryani", "North Indian"]},
+                )
+            ]
+        ],
+        None,
+        monkeypatch,
+    )
+    clarification = event_data(turn, "clarification")
+    assert clarification["question"] == "What cuisine or budget do you prefer?"
+    assert clarification["options"] == ["Biryani", "North Indian"]
+    assert turn["done"]["pending_action"] == {"type": "clarification"}
+    assert event_data(turn, "order") is None
+
+
+async def test_over_budget_requires_second_confirmation(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "order 10 D0001",
+        [[("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 10})], [("tool", "preview_order", {})]],
+        None,
+        monkeypatch,
+    )
+    session_id = turn1["meta"]["session_id"]
+    preview = event_data(turn1, "preview")
+    assert preview["total"] == 3430.0 and preview["requires_extra_confirmation"] is True
+    assert turn1["done"]["pending_action"]["requires_extra_confirmation"] is True
+    confirmation_id = preview["confirmation_id"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "place_order", {"confirmation_id": confirmation_id})],
+            [("text", "Total exceeds Rs 2,000. Please confirm again.")],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    blocked = tool_result_for(turn2, "place_order")
+    assert blocked["ok"] is False and blocked["error"]["code"] == "OVER_BUDGET_ACK_REQUIRED"
+    assert event_data(turn2, "order") is None
+    assert turn2["done"]["pending_action"]["type"] == "preview_confirmation"
+
+    turn3 = await run_chat_turn(
+        client,
+        headers,
+        "yes confirm above 2000",
+        [
+            [("tool", "place_order", {"confirmation_id": confirmation_id, "confirm_over_budget": True})],
+            [("text", "Order placed!")],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    order = event_data(turn3, "order")
+    assert order["total"] == 3430.0 and order["over_budget_acknowledged"] is True
+    assert turn3["done"]["pending_action"] is None
+
+
+async def test_llm_error_emits_error_then_done(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn = await run_chat_turn(client, headers, "hello", ["RAISE"], None, monkeypatch)
+    assert turn["names"][0] == "meta" and turn["names"][-1] == "done"
+    assert "error" in turn["names"]
+    assert event_data(turn, "error")["error"]["code"] == "LLM_ERROR"
+    assert turn["done"]["pending_action"] is None
+
+
+async def test_session_isolation_and_delete(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    other_headers, _, _ = await new_eval_user(client, diet="nonveg", city="Mumbai")
+    turn = await run_chat_turn(client, headers, "hello", [[("text", "Hi there!")]], None, monkeypatch)
+    session_id = turn["meta"]["session_id"]
+    assert event_data(turn, "token")["delta"] == "Hi there!"
+
+    assert (await client.get(f"/api/chat/sessions/{session_id}", headers=other_headers)).status_code == 404
+    other_stream = await client.post(
+        "/api/chat/stream", headers=other_headers, json={"session_id": session_id, "message": "hi"}
+    )
+    assert other_stream.status_code == 404
+    assert other_stream.json()["error"]["code"] == "SESSION_NOT_FOUND"
+
+    deleted = await client.delete(f"/api/chat/sessions/{session_id}", headers=headers)
+    assert deleted.status_code == 200 and deleted.json() == {"deleted": True}
+    gone = await client.get(f"/api/chat/sessions/{session_id}", headers=headers)
+    assert gone.status_code == 404 and gone.json()["error"]["code"] == "SESSION_NOT_FOUND"

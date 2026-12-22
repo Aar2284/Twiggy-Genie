@@ -1,0 +1,133 @@
+"""Pure helpers: explicit-yes detection and place_order gate decisions."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+EXPLICIT_AFFIRMATIVES = {
+    "yes",
+    "yep",
+    "yeah",
+    "yes please",
+    "confirm",
+    "confirmed",
+    "confirm order",
+    "place order",
+    "place it",
+    "go ahead",
+    "do it",
+    "order it",
+    "haan",
+    "han",
+    "ha",
+    "yes place the order",
+    "yes confirm",
+    "yes confirm above 2000",
+    "confirm above 2000",
+    "yes above 2000",
+}
+
+NEGATION_WORDS = {"no", "not", "dont", "don't", "never", "cancel", "wait", "stop"}
+MODIFICATION_WORDS = {
+    "make", "add", "remove", "swap", "change", "instead", "under", "less", "more",
+    "another", "delete", "replace", "increase", "decrease", "update", "set", "different",
+    "cheaper", "cheapest", "spicier", "milder",
+}
+AFFIRMATIVE_PREFIXES = {"yes", "yep", "yeah", "confirm", "confirmed", "haan", "han", "ha"}
+ALLOWED_FILLERS = {
+    "please", "confirm", "confirmed", "place", "order", "it", "the", "above",
+    "2000", "rs", "over", "go", "ahead", "do", "ji",
+}
+
+
+@dataclass
+class GateDecision:
+    allow: bool
+    error: dict[str, Any] | None = None
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").strip().lower())
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", _normalize(text))
+
+
+def is_modification_or_negative(text: str) -> bool:
+    words = _words(text)
+    return any(word in NEGATION_WORDS or word in MODIFICATION_WORDS for word in words)
+
+
+def is_explicit_yes(text: str) -> bool:
+    words = _words(text)
+    if not words:
+        return False
+    if any(word in NEGATION_WORDS for word in words):
+        return False
+    if any(word in MODIFICATION_WORDS for word in words):
+        return False
+    cleaned = " ".join(words)
+    if cleaned in EXPLICIT_AFFIRMATIVES:
+        return True
+    if words[0] in AFFIRMATIVE_PREFIXES and all(word in ALLOWED_FILLERS for word in words[1:]):
+        return True
+    return False
+
+
+def gate_decision(
+    pending_action: dict[str, Any] | None,
+    user_message: str,
+    tool_name: str,
+    tool_args: dict[str, Any] | None,
+) -> GateDecision:
+    """Decide whether an agent tool call is allowed by the code-level confirmation gate."""
+    if tool_name != "place_order":
+        return GateDecision(allow=True)
+
+    args = tool_args or {}
+    if not pending_action or pending_action.get("type") != "preview_confirmation":
+        return GateDecision(
+            allow=False,
+            error={
+                "code": "EXPLICIT_CONFIRMATION_REQUIRED",
+                "message": "Call preview_order and show the preview to the user first; place_order requires a pending preview and an explicit user yes.",
+                "details": {},
+            },
+        )
+
+    if not is_explicit_yes(user_message):
+        return GateDecision(
+            allow=False,
+            error={
+                "code": "EXPLICIT_CONFIRMATION_REQUIRED",
+                "message": "The user has not explicitly confirmed. Show the preview and wait for an explicit yes before calling place_order.",
+                "details": {"pending_confirmation_id": pending_action.get("confirmation_id")},
+            },
+        )
+
+    requested_id = str(args.get("confirmation_id") or "")
+    expected_id = str(pending_action.get("confirmation_id") or "")
+    if requested_id != expected_id:
+        return GateDecision(
+            allow=False,
+            error={
+                "code": "EXPLICIT_CONFIRMATION_REQUIRED",
+                "message": "Use the confirmation_id from the pending preview_order preview.",
+                "details": {"expected_confirmation_id": expected_id},
+            },
+        )
+
+    if pending_action.get("requires_extra_confirmation") and not bool(args.get("confirm_over_budget")):
+        return GateDecision(
+            allow=False,
+            error={
+                "code": "OVER_BUDGET_ACK_REQUIRED",
+                "message": "This order total exceeds Rs 2,000. Ask the user explicitly to confirm again and call place_order with confirm_over_budget=true.",
+                "details": {"total": pending_action.get("total")},
+            },
+        )
+
+    return GateDecision(allow=True)
