@@ -102,7 +102,22 @@ cd backend
 python evals/run_evals.py --base-url https://twiggy-genie-evth.onrender.com --limit 25 --delay 1 --out evals/results/2026-12-22-baseline.json
 ```
 
-Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost. Local pre-deploy validation on the 10 unique intent patterns: **10/10 passed, 0 constraint violations, 4.0 avg tool calls** (23s avg latency, $0 cost on free tier).
+Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost.
+
+#### Baseline run — 2026-12-22 on live Render (`--limit 25 --delay 1`)
+
+Model `gemini-3.5-flash-lite`, commit `b581de3`, artifacts: [`evals/results/2026-12-22-baseline.json`](./backend/evals/results/2026-12-22-baseline.json) and `.md`.
+
+| Metric | Result |
+| :--- | :--- |
+| Task success | **24 / 25 (96.0%)** |
+| Constraint violations | **0** (0 flags) |
+| Avg tool calls / intent | **4.12** |
+| Latency (ms) | avg **21,114** · p50 **13,250** · p95 **81,717** |
+| Avg tokens / intent | **58,898** (prompt + completion) |
+| Cost | **$0.00** (free tier, pricing env = 0) |
+
+**Failure + fix (intent 5, "order 10 paneer biryanis", Pune):** Pune has no biryani restaurants, so the agent substituted the *cheapest* paneer dish (`Chilli Paneer Combo`, ₹184 × 10 = ₹1,840), correctly staying under the ₹2,000 threshold — but the sample intent expects an above-₹2,000 order/double confirmation. Fix: prompt now prefers the closest name/style substitute (a paneer main dish, not the cheapest combo) unless the user gives a budget; local rerun of intent 5 passes (`10 × Kadai/Paneer main` > ₹2,000, double-confirm flow). Post-fix Render rerun is the B7 final eval.
 
 Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes-gate, provider fallback, auth/catalog, cart/orders/confirmations/SSE, MCP over real uvicorn + official MCP client, agent loop with scripted provider, and live LLM key checks. Tests use Postgres from `backend/.env` and never SQLite.
 
@@ -123,13 +138,13 @@ Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes
 | M3 MCP server (8 tools, typed schemas, per-user bearer auth, expiring confirmation) | ✅ Backend; verified locally + live Render with official MCP client and MCP Inspector CLI (`tools/list`, `tools/call`); Claude Desktop/Cursor config documented above |
 | M4 Genie agent (streaming, tool trace, clarification, preview + explicit yes) | ✅ Backend loop/SSE with scripted-provider tests and live primary LLM key; frontend pending |
 | M5 Guardrails (diet/allergen/closed/₹2,000/injection stripping) | ✅ Backend service layer + tests |
-| M6 Evals (25+ intents script + metrics) | 🟡 Harness implemented (`backend/evals/run_evals.py`); local validation 10/10 unique intents pass; live Render baseline pending latest commit/env deploy |
+| M6 Evals (25+ intents script + metrics) | ✅ Harness + live Render baseline 24/25 (96%), 0 violations, 4.12 avg tool calls, $0 cost; post-fix rerun in B7 |
+| Render deploy | ✅ Live at `https://twiggy-genie-evth.onrender.com` (health/root/MCP/chat verified); update env to Gemini primary when deploying latest commit |
+| Frontend (React + Vite on Vercel) | ⬜ Not started |
 | G1 Streaming replies + visible tool-call trace | ✅ Backend SSE events; frontend pending |
 | G2 Preference memory | ⬜ Not started |
 | G3 Live order tracking (SSE) | ✅ Backend `/api/orders/{id}/events`; frontend pending |
 | Bonus (voice/Hinglish/group/time suggestions) | ⬜ Not started |
-| Render deploy config | ✅ `render.yaml` + local health verified; live deploy awaiting Render dashboard credentials |
-| Frontend (React + Vite on Vercel) | ⬜ Not started |
 
 ## AI usage log
 
@@ -137,4 +152,5 @@ Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes
 - Every change was verified locally: `pytest` against the real Neon Postgres database, official MCP client end-to-end checks, live provider streaming/tool-call checks, secret scan excluding gitignored `.env`.
 - Live LLM key checks pass for both providers via `pytest -m live tests/test_llm_keys.py -s`: Gemini `gemini-3.5-flash-lite` (primary) and Z.AI `glm-4.5-flash` (fallback, thinking disabled).
 - Live Render smoke checks: `pytest -m live tests/test_live_render.py -s` (health/root/eval token, MCP auth/no-redirect, full 8-tool flow + user isolation).
+- Eval baseline (25 intents, live Render, 2026-12-22): 24/25 success, 0 violations; failure intent 5 triaged to cheapest-substitute prompt choice and fixed (closest name/style substitute rule).
 - Keep this log updated as frontend, evals, and deployment progress.
