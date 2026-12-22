@@ -163,7 +163,7 @@ Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes
 
 - Used AI assistant for repository scaffolding, implementation of the FastAPI/SQLAlchemy/MCP/agent backend, pytest suite creation, and provider configuration.
 - Every change was verified locally: `pytest` against the real Neon Postgres database, official MCP client end-to-end checks, live provider streaming/tool-call checks, secret scan excluding gitignored `.env`.
-- Live LLM key checks pass for both providers via `pytest -m live tests/test_llm_keys.py -s`: Gemini `gemini-3.5-flash-lite` (primary) and Z.AI `glm-4.5-flash` (fallback, thinking disabled).
+- Live LLM key checks: Gemini `gemini-3.5-flash-lite` (primary) passes; Z.AI `glm-4.5-flash` (fallback, thinking disabled) key was verified working, though its free endpoint is occasionally rate-limited/overloaded (429/timeout) — the provider chain handles that automatically, and the final 40/40 eval ran on Gemini primary.
 - Live Render smoke checks: `pytest -m live tests/test_live_render.py -s` (health/root/eval token, MCP auth/no-redirect, full 8-tool flow + user isolation).
 - Eval baseline (25 intents, live Render, 2026-12-22): 24/25 success, 0 violations; failure intent 5 triaged to cheapest-substitute prompt choice and fixed (closest name/style substitute rule).
 - Final eval (40 intents, live Render, 2026-12-22, commit `d51db8d`): **40/40 success, 0 constraint violations, 3.83 avg tool calls, $0 cost**.
