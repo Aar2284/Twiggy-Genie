@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
+from typing import Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 CITY_CENTERS: dict[str, tuple[float, float]] = {
     "Bengaluru": (12.9716, 77.5946),
@@ -21,7 +25,7 @@ class Settings(BaseSettings):
     """All backend configuration; env var names are case-insensitive (DATABASE_URL -> database_url)."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -39,12 +43,20 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     cors_origin_regex: str | None = r"https://.*\.vercel\.app"
 
-    # LLM (OpenAI-compatible provider)
-    llm_base_url: str = "https://api.groq.com/openai/v1"
+    # LLM (OpenAI-compatible provider) + optional fallback provider
+    llm_base_url: str = "https://api.z.ai/api/paas/v4"
     llm_api_key: str = ""
-    llm_model: str = "llama-3.3-70b-versatile"
-    llm_input_cost_per_mtok: float = 0.59
-    llm_output_cost_per_mtok: float = 0.79
+    llm_model: str = "glm-4.5-flash"
+    llm_fallback_base_url: str = ""
+    llm_fallback_api_key: str = ""
+    llm_fallback_model: str = ""
+    llm_extra_body: dict[str, Any] = Field(default_factory=dict)
+    llm_fallback_extra_body: dict[str, Any] = Field(default_factory=dict)
+    llm_max_attempts: int = 4
+    llm_retry_backoff_seconds: float = 0.75
+    llm_timeout_seconds: float = 30.0
+    llm_input_cost_per_mtok: float = 0.0
+    llm_output_cost_per_mtok: float = 0.0
 
     # Orders / guardrails
     confirmation_ttl_seconds: int = 600
