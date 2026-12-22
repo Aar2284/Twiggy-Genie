@@ -44,17 +44,17 @@ class Settings(BaseSettings):
     cors_origin_regex: str | None = r"https://.*\.vercel\.app"
 
     # LLM (OpenAI-compatible provider) + optional fallback provider
-    llm_base_url: str = "https://api.z.ai/api/paas/v4"
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: str = ""
-    llm_model: str = "glm-4.5-flash"
+    llm_model: str = "gemini-3.5-flash-lite"
     llm_fallback_base_url: str = ""
     llm_fallback_api_key: str = ""
     llm_fallback_model: str = ""
     llm_extra_body: dict[str, Any] = Field(default_factory=dict)
     llm_fallback_extra_body: dict[str, Any] = Field(default_factory=dict)
-    llm_max_attempts: int = 4
+    llm_max_attempts: int = 2
     llm_retry_backoff_seconds: float = 0.75
-    llm_timeout_seconds: float = 30.0
+    llm_timeout_seconds: float = 15.0
     llm_input_cost_per_mtok: float = 0.0
     llm_output_cost_per_mtok: float = 0.0
 

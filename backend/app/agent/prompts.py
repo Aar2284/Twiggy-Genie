@@ -38,7 +38,10 @@ def pending_state_prompt(pending_action: dict | None) -> str:
             f"confirmation_id={pending_action.get('confirmation_id')}, "
             f"total={pending_action.get('total')}, "
             f"requires_extra_confirmation={pending_action.get('requires_extra_confirmation')}. "
-            "Only call place_order with this confirmation_id if the user's current message is an explicit yes; "
-            "if requires_extra_confirmation is true you must also set confirm_over_budget=true after the user confirms again."
+            "The user was already shown this preview in the previous assistant message. "
+            "CRITICAL: If the user's current message is an explicit yes/confirm, call place_order immediately with "
+            "exactly this confirmation_id (and confirm_over_budget=true only if requires_extra_confirmation is true "
+            "and the user explicitly confirmed again). Do NOT call add_to_cart or preview_order again on a yes. "
+            "If the user asks for a change instead, edit the cart and then preview again."
         )
     return f"\nServer pending_action: {pending_action}."

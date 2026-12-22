@@ -1,8 +1,56 @@
 from __future__ import annotations
 
+import asyncio
+import uuid
+
 import httpx
 
+from app.agent.loop import stream_chat_turn
+from app.agent.provider import StreamChunk, Usage
+from app.db import AsyncSessionLocal
+from app.models import User
+from app.services.chat import start_turn
 from tests.helpers import event_data, new_eval_user, run_chat_turn, tool_result_for
+
+
+class HangingProvider:
+    model_name = "hang-model"
+
+    async def stream(self, messages, tools):
+        yield StreamChunk(text="partial", usage=Usage(prompt_tokens=1, completion_tokens=1, total_tokens=2))
+        await asyncio.sleep(30)
+
+
+async def test_agent_stream_client_disconnect_is_clean(client: httpx.AsyncClient):
+    _, _, user_id = await new_eval_user(client)
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, uuid.UUID(user_id))
+        assert user is not None
+        turn = await start_turn(session, user, None, "hi")
+
+    generator = stream_chat_turn(
+        uuid.UUID(user_id),
+        turn.session_id,
+        turn.message_id,
+        turn.user_message_id,
+        "hi",
+        provider=HangingProvider(),
+    )
+    try:
+        meta_event = await asyncio.wait_for(anext(generator), timeout=10)
+        assert "event: meta" in meta_event
+        token_event = await asyncio.wait_for(anext(generator), timeout=10)
+        assert "event: token" in token_event and "partial" in token_event
+
+        pending = asyncio.create_task(anext(generator))
+        await asyncio.sleep(0.1)
+        pending.cancel()
+        try:
+            await pending
+        except (asyncio.CancelledError, StopAsyncIteration):
+            pass
+    finally:
+        await generator.aclose()
 
 
 async def test_multiturn_preview_edit_place_track_and_sessions(client: httpx.AsyncClient, monkeypatch):
@@ -73,6 +121,40 @@ async def test_multiturn_preview_edit_place_track_and_sessions(client: httpx.Asy
     assert session["pending_action"] is None
     listed = await client.get("/api/chat/sessions", headers=headers)
     assert listed.status_code == 200 and len(listed.json()["sessions"]) == 1
+
+
+async def test_explicit_yes_blocks_duplicate_cart_edit_and_places(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client)
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "order D0001",
+        [[("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})], [("tool", "preview_order", {})]],
+        None,
+        monkeypatch,
+    )
+    session_id = turn1["meta"]["session_id"]
+    preview = event_data(turn1, "preview")
+    assert preview["total"] == 343.0
+    confirmation_id = preview["confirmation_id"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})],
+            [("tool", "place_order", {"confirmation_id": confirmation_id})],
+            [("text", "Order placed!")],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    blocked = tool_result_for(turn2, "add_to_cart")
+    assert blocked["ok"] is False and blocked["error"]["code"] == "EXPLICIT_CONFIRMATION_REQUIRED"
+    order = event_data(turn2, "order")
+    assert order["total"] == 343.0 and order["items"][0]["quantity"] == 1
+    assert turn2["done"]["pending_action"] is None
 
 
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):

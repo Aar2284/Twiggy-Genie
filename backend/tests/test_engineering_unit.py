@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from app.agent.loop import _tool_schemas
+from app.agent.loop import (
+    _accumulate_tool_call_deltas,
+    _finalize_tool_calls,
+    _tool_schemas,
+)
+from app.agent.provider import ToolCallDelta
 from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
@@ -94,6 +99,45 @@ def test_gate_decision_rules():
     assert blocked.allow is False
     assert blocked.error["code"] == "OVER_BUDGET_ACK_REQUIRED"
     assert gate_decision(over, "yes", "place_order", {"confirmation_id": "c1", "confirm_over_budget": True}).allow is True
+
+
+def test_parallel_tool_call_deltas_with_same_index_and_fragments():
+    entries: list[dict] = []
+    index_map: dict[int, int] = {}
+    _accumulate_tool_call_deltas(
+        entries,
+        index_map,
+        [ToolCallDelta(index=0, id="call_a", name="track_order", arguments='{"order_id":')],
+    )
+    _accumulate_tool_call_deltas(
+        entries,
+        index_map,
+        [
+            ToolCallDelta(index=0, arguments='"ord-1"}'),
+            ToolCallDelta(index=0, id="call_b", name="cancel_order", arguments='{"order_id":"ord-1"}'),
+        ],
+    )
+    calls = _finalize_tool_calls(entries)
+    assert [call["id"] for call in calls] == ["call_a", "call_b"]
+    assert [call["name"] for call in calls] == ["track_order", "cancel_order"]
+    assert calls[0]["arguments"] == {"order_id": "ord-1"}
+    assert calls[1]["arguments"] == {"order_id": "ord-1"}
+
+    entries2: list[dict] = []
+    _accumulate_tool_call_deltas(
+        entries2,
+        {},
+        [
+            ToolCallDelta(
+                index=0,
+                id="call_g",
+                name="add_to_cart",
+                arguments='{"dish_id":"D0001"}',
+                extra_content={"google": {"thought_signature": "sig"}},
+            )
+        ],
+    )
+    assert _finalize_tool_calls(entries2)[0]["extra_content"] == {"google": {"thought_signature": "sig"}}
 
 
 def test_tool_schemas_names_and_flat_inputs():

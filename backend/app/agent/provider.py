@@ -22,6 +22,7 @@ class ToolCallDelta:
     id: str | None = None
     name: str | None = None
     arguments: str | None = None
+    extra_content: dict[str, Any] | None = None
 
 
 @dataclass
@@ -81,6 +82,7 @@ class OpenAICompatibleProvider:
         if not key:
             raise ApiError("LLM_ERROR", "LLM_API_KEY is not configured on the server", 502)
         self.model_name = model
+        self._supports_thought_signature = "generativelanguage.googleapis.com" in base.lower()
         self._client = AsyncOpenAI(
             api_key=key,
             base_url=base,
@@ -88,10 +90,27 @@ class OpenAICompatibleProvider:
             max_retries=0,
         )
 
+    def _prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if self._supports_thought_signature:
+            return messages
+        cleaned: list[dict[str, Any]] = []
+        for message in messages:
+            tool_calls = message.get("tool_calls")
+            if not tool_calls:
+                cleaned.append(message)
+                continue
+            cloned = dict(message)
+            cloned["tool_calls"] = [
+                {key: value for key, value in call.items() if key != "extra_content"}
+                for call in tool_calls
+            ]
+            cleaned.append(cloned)
+        return cleaned
+
     async def _create_stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Any:
         kwargs: dict[str, Any] = {
             "model": self.model_name,
-            "messages": messages,
+            "messages": self._prepare_messages(messages),
             "tools": tools,
             "tool_choice": "auto",
             "temperature": 0.2,
@@ -119,12 +138,16 @@ class OpenAICompatibleProvider:
                 text = getattr(delta, "content", None) or ""
                 for tool_call in getattr(delta, "tool_calls", None) or []:
                     function = getattr(tool_call, "function", None)
+                    extra_content = getattr(tool_call, "extra_content", None)
+                    if extra_content is not None and hasattr(extra_content, "model_dump"):
+                        extra_content = extra_content.model_dump(mode="json")
                     deltas.append(
                         ToolCallDelta(
                             index=getattr(tool_call, "index", 0) or 0,
                             id=getattr(tool_call, "id", None),
                             name=getattr(function, "name", None) if function is not None else None,
                             arguments=getattr(function, "arguments", None) if function is not None else None,
+                            extra_content=extra_content if isinstance(extra_content, dict) else None,
                         )
                     )
         usage = None

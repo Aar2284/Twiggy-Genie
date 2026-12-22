@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from app.services.orders import order_event_stream
 from tests.helpers import db_execute, new_eval_user, pick_dishes, read_sse
 
 
@@ -205,6 +207,54 @@ async def test_preview_place_status_cancel_and_confirmation_guards(client: httpx
     assert cancelled_only.status_code == 200
     assert all(order["status"] == "CANCELLED" for order in cancelled_only.json()["orders"])
     assert cancelled_only.json()["total"] >= 1
+
+
+async def test_closed_restaurant_blocks_preview_and_place(client: httpx.AsyncClient):
+    headers, _, _ = await new_eval_user(client)
+    try:
+        added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+        assert added.status_code == 200
+
+        await db_execute("UPDATE restaurants SET is_open = false WHERE id = 'R001'")
+        preview_closed = await client.post("/api/cart/preview", headers=headers)
+        assert preview_closed.status_code == 409
+        assert preview_closed.json()["error"]["code"] == "RESTAURANT_CLOSED"
+
+        await db_execute("UPDATE restaurants SET is_open = true WHERE id = 'R001'")
+        preview = (await client.post("/api/cart/preview", headers=headers)).json()
+
+        await db_execute("UPDATE restaurants SET is_open = false WHERE id = 'R001'")
+        place_closed = await client.post(
+            "/api/orders", headers=headers, json={"confirmation_id": preview["confirmation_id"]}
+        )
+        assert place_closed.status_code == 409
+        assert place_closed.json()["error"]["code"] == "RESTAURANT_CLOSED"
+
+        await db_execute("UPDATE restaurants SET is_open = true WHERE id = 'R001'")
+        placed = await client.post(
+            "/api/orders", headers=headers, json={"confirmation_id": preview["confirmation_id"]}
+        )
+        assert placed.status_code == 201
+        assert placed.json()["order"]["status"] == "PLACED"
+    finally:
+        await db_execute("UPDATE restaurants SET is_open = true WHERE id = 'R001'")
+
+
+async def test_order_event_stream_client_disconnect_is_clean(client: httpx.AsyncClient):
+    headers, _, user_id = await new_eval_user(client)
+    await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    preview = (await client.post("/api/cart/preview", headers=headers)).json()
+    order = (
+        await client.post("/api/orders", headers=headers, json={"confirmation_id": preview["confirmation_id"]})
+    ).json()["order"]
+
+    stream = order_event_stream(uuid.UUID(user_id), order["id"])
+    try:
+        first_event = await asyncio.wait_for(anext(stream), timeout=10)
+        assert "event: order_status" in first_event
+        assert '"status":"PLACED"' in first_event
+    finally:
+        await stream.aclose()
 
 
 async def test_order_sse_terminal_and_headers(client: httpx.AsyncClient):

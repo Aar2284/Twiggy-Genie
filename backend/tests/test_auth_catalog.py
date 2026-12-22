@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
+import jwt
 
-from app.config import CITY_CENTERS
+from app.config import CITY_CENTERS, settings
 from tests.helpers import new_eval_user
 
 
@@ -105,6 +107,26 @@ async def test_auth_and_error_shapes(client: httpx.AsyncClient):
     bad_query = await client.get("/api/restaurants", headers=headers, params={"min_spice_level": 9})
     assert bad_query.status_code == 422
     assert bad_query.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+async def test_expired_jwt_is_rejected(client: httpx.AsyncClient):
+    _, _, user_id = await new_eval_user(client)
+    now = datetime.now(timezone.utc)
+    expired_token = jwt.encode(
+        {
+            "sub": user_id,
+            "type": "access",
+            "is_eval": True,
+            "iat": int((now - timedelta(hours=2)).timestamp()),
+            "exp": int((now - timedelta(hours=1)).timestamp()),
+        },
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+    response = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_token}"})
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+    assert response.headers.get("www-authenticate") == "Bearer"
 
 
 async def test_catalog_search_eta_menu_and_sanitization(client: httpx.AsyncClient):

@@ -19,25 +19,27 @@ services:
       - key: CORS_ORIGIN_REGEX
         value: 'https://.*\.vercel\.app'
       - key: LLM_BASE_URL
-        value: https://api.z.ai/api/paas/v4
+        value: https://generativelanguage.googleapis.com/v1beta/openai/
       - key: LLM_API_KEY
         sync: false
       - key: LLM_MODEL
-        value: glm-4.5-flash
+        value: gemini-3.5-flash-lite
       - key: LLM_FALLBACK_BASE_URL
-        value: https://generativelanguage.googleapis.com/v1beta/openai/
+        value: https://api.z.ai/api/paas/v4
       - key: LLM_FALLBACK_API_KEY
         sync: false
       - key: LLM_FALLBACK_MODEL
-        value: gemini-3.5-flash-lite
+        value: glm-4.5-flash
       - key: LLM_EXTRA_BODY
+        value: '{}'
+      - key: LLM_FALLBACK_EXTRA_BODY
         value: '{"thinking":{"type":"disabled"}}'
       - key: LLM_MAX_ATTEMPTS
-        value: "4"
+        value: "2"
       - key: LLM_RETRY_BACKOFF_SECONDS
         value: "0.75"
       - key: LLM_TIMEOUT_SECONDS
-        value: "30"
+        value: "15"
       - key: LLM_INPUT_COST_PER_MTOK
         value: "0"
       - key: LLM_OUTPUT_COST_PER_MTOK

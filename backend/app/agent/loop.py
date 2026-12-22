@@ -115,10 +115,40 @@ async def _fetch_cart_out(user_id: uuid.UUID) -> dict[str, Any] | None:
         return cart.model_dump(mode="json")
 
 
-def _finalize_tool_calls(tool_acc: dict[int, dict[str, str]]) -> list[dict[str, Any]]:
+def _accumulate_tool_call_deltas(
+    entries: list[dict[str, str]],
+    index_to_pos: dict[int, int],
+    deltas: list[Any],
+) -> None:
+    for delta in deltas:
+        position: int | None = None
+        if delta.id:
+            for position_candidate, entry in enumerate(entries):
+                if entry["id"] == delta.id:
+                    position = position_candidate
+                    break
+            if position is None:
+                entries.append({"id": delta.id, "name": "", "arguments": "", "extra_content": None})
+                position = len(entries) - 1
+            index_to_pos[delta.index] = position
+        else:
+            position = index_to_pos.get(delta.index)
+            if position is None:
+                entries.append({"id": "", "name": "", "arguments": "", "extra_content": None})
+                position = len(entries) - 1
+                index_to_pos[delta.index] = position
+        entry = entries[position]
+        if delta.name:
+            entry["name"] += delta.name
+        if delta.arguments:
+            entry["arguments"] += delta.arguments
+        if delta.extra_content:
+            entry["extra_content"] = delta.extra_content
+
+
+def _finalize_tool_calls(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
-    for index in sorted(tool_acc):
-        entry = tool_acc[index]
+    for entry in entries:
         name = entry["name"].strip()
         if not name:
             continue
@@ -140,6 +170,7 @@ def _finalize_tool_calls(tool_acc: dict[int, dict[str, str]]) -> list[dict[str, 
                 "arguments": arguments,
                 "raw_arguments": raw_arguments,
                 "parse_error": parse_error,
+                "extra_content": entry.get("extra_content"),
             }
         )
     return result
@@ -161,6 +192,25 @@ def _trace_entry(
         "duration_ms": duration_ms,
         "result_summary": result_summary,
     }
+
+
+def _preview_summary_text(result: dict[str, Any]) -> str:
+    restaurant = result.get("restaurant") or {}
+    items = result.get("items") or []
+    item_text = ", ".join(
+        f"{item.get('quantity')} x {item.get('name')}" for item in items if isinstance(item, dict)
+    )
+    lines = [
+        f"Preview from {restaurant.get('name', 'the restaurant')}: {item_text}.",
+        f"Total: Rs {result.get('total')} (ETA {result.get('eta_minutes')} min).",
+    ]
+    if result.get("requires_extra_confirmation"):
+        lines.append(
+            "This total is above Rs 2,000. Please confirm again explicitly (reply \"yes, confirm above 2000\")."
+        )
+    else:
+        lines.append('Reply "yes" to place the order, or tell me what to change.')
+    return " ".join(lines)
 
 
 def _summarize(name: str, result: dict[str, Any]) -> str:
@@ -259,7 +309,8 @@ async def stream_chat_turn(
 
         for _ in range(MAX_ITERATIONS):
             text_parts: list[str] = []
-            tool_acc: dict[int, dict[str, str]] = {}
+            tool_entries: list[dict[str, str]] = []
+            index_to_pos: dict[int, int] = {}
 
             try:
                 async for chunk in provider.stream(messages, tools):
@@ -267,14 +318,8 @@ async def stream_chat_turn(
                         text_parts.append(chunk.text)
                         assistant_text += chunk.text
                         yield sse_event("token", {"delta": chunk.text})
-                    for delta in chunk.tool_call_deltas:
-                        entry = tool_acc.setdefault(delta.index, {"id": "", "name": "", "arguments": ""})
-                        if delta.id:
-                            entry["id"] = delta.id
-                        if delta.name:
-                            entry["name"] += delta.name
-                        if delta.arguments:
-                            entry["arguments"] += delta.arguments
+                    if chunk.tool_call_deltas:
+                        _accumulate_tool_call_deltas(tool_entries, index_to_pos, chunk.tool_call_deltas)
                     if chunk.usage is not None:
                         prompt_tokens += chunk.usage.prompt_tokens
                         completion_tokens += chunk.usage.completion_tokens
@@ -293,22 +338,25 @@ async def stream_chat_turn(
                 break
 
             llm_text = "".join(text_parts)
-            tool_calls = _finalize_tool_calls(tool_acc)
+            tool_calls = _finalize_tool_calls(tool_entries)
             if not tool_calls:
                 break
 
+            assistant_tool_calls: list[dict[str, Any]] = []
+            for call in tool_calls:
+                tool_call_message: dict[str, Any] = {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {"name": call["name"], "arguments": call["raw_arguments"]},
+                }
+                if call.get("extra_content"):
+                    tool_call_message["extra_content"] = call["extra_content"]
+                assistant_tool_calls.append(tool_call_message)
             messages.append(
                 {
                     "role": "assistant",
                     "content": llm_text or None,
-                    "tool_calls": [
-                        {
-                            "id": call["id"],
-                            "type": "function",
-                            "function": {"name": call["name"], "arguments": call["raw_arguments"]},
-                        }
-                        for call in tool_calls
-                    ],
+                    "tool_calls": assistant_tool_calls,
                 }
             )
 
@@ -361,7 +409,27 @@ async def stream_chat_turn(
                         else:
                             result = await _execute_agent_tool(user_uuid, name, args)
                     else:
-                        result = await _execute_agent_tool(user_uuid, name, args)
+                        if (
+                            pending_for_gate
+                            and pending_for_gate.get("type") == "preview_confirmation"
+                            and is_explicit_yes(user_message)
+                            and name in ("add_to_cart", "preview_order")
+                        ):
+                            result = {
+                                "ok": False,
+                                "error": {
+                                    "code": "EXPLICIT_CONFIRMATION_REQUIRED",
+                                    "message": (
+                                        "The user already confirmed the pending preview. Call place_order with the "
+                                        "pending confirmation_id instead of modifying the cart."
+                                    ),
+                                    "details": {
+                                        "pending_confirmation_id": pending_for_gate.get("confirmation_id"),
+                                    },
+                                },
+                            }
+                        else:
+                            result = await _execute_agent_tool(user_uuid, name, args)
                     duration_ms = int((time.monotonic() - tool_started) * 1000)
 
                 ok = bool(result.get("ok"))
@@ -390,6 +458,15 @@ async def stream_chat_turn(
                         "total": result.get("total"),
                     }
                     yield sse_event("preview", {key: value for key, value in result.items() if key != "ok"})
+                    summary_text = _preview_summary_text(result)
+                    if summary_text:
+                        prefix = "\n\n" if assistant_text.strip() else ""
+                        assistant_text = (
+                            assistant_text.rstrip() + prefix + summary_text
+                            if assistant_text.strip()
+                            else summary_text
+                        )
+                        yield sse_event("token", {"delta": prefix + summary_text})
                     ended_with = "preview"
                     stop_turn = True
                     break
