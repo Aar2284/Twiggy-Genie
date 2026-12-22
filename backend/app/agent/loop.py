@@ -38,6 +38,7 @@ from app.services.sse import sse_event
 logger = logging.getLogger(__name__)
 
 MAX_ITERATIONS = 8
+MAX_DISCOVERY_CALLS = 4
 FALLBACK_TEXT = "I'm sorry, I couldn't complete that request. Please try again."
 
 _TOOL_SCHEMAS: list[dict[str, Any]] | None = None
@@ -306,6 +307,7 @@ async def stream_chat_turn(
             provider = get_provider()
         model_name = getattr(provider, "model_name", settings.llm_model)
         tools = _tool_schemas()
+        discovery_calls = 0
 
         for _ in range(MAX_ITERATIONS):
             text_parts: list[str] = []
@@ -428,6 +430,22 @@ async def stream_chat_turn(
                                     },
                                 },
                             }
+                        elif name in ("search_restaurants", "get_menu"):
+                            if discovery_calls >= MAX_DISCOVERY_CALLS:
+                                result = {
+                                    "ok": False,
+                                    "error": {
+                                        "code": "EXPLORATION_LIMIT_REACHED",
+                                        "message": (
+                                            "Stop searching. Use the information you already have: add the best "
+                                            "compatible dish(es) to the cart with add_to_cart, then call preview_order."
+                                        ),
+                                        "details": {"discovery_calls": discovery_calls},
+                                    },
+                                }
+                            else:
+                                discovery_calls += 1
+                                result = await _execute_agent_tool(user_uuid, name, args)
                         else:
                             result = await _execute_agent_tool(user_uuid, name, args)
                     duration_ms = int((time.monotonic() - tool_started) * 1000)

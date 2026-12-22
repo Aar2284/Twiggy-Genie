@@ -95,6 +95,15 @@ pytest -m live tests/test_llm_keys.py -s    # checks configured real Gemini + Z.
 pytest -m live tests/test_live_render.py -s # live Render smoke: health/root, MCP 8 tools, auth, isolation
 ```
 
+### Eval harness (M6)
+
+```powershell
+cd backend
+python evals/run_evals.py --base-url https://twiggy-genie-evth.onrender.com --limit 25 --delay 1 --out evals/results/2026-12-22-baseline.json
+```
+
+Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost. Local pre-deploy validation on the 10 unique intent patterns: **10/10 passed, 0 constraint violations, 4.0 avg tool calls** (23s avg latency, $0 cost on free tier).
+
 Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes-gate, provider fallback, auth/catalog, cart/orders/confirmations/SSE, MCP over real uvicorn + official MCP client, agent loop with scripted provider, and live LLM key checks. Tests use Postgres from `backend/.env` and never SQLite.
 
 ## Render deployment
@@ -114,7 +123,7 @@ Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes
 | M3 MCP server (8 tools, typed schemas, per-user bearer auth, expiring confirmation) | ✅ Backend; verified locally + live Render with official MCP client and MCP Inspector CLI (`tools/list`, `tools/call`); Claude Desktop/Cursor config documented above |
 | M4 Genie agent (streaming, tool trace, clarification, preview + explicit yes) | ✅ Backend loop/SSE with scripted-provider tests and live primary LLM key; frontend pending |
 | M5 Guardrails (diet/allergen/closed/₹2,000/injection stripping) | ✅ Backend service layer + tests |
-| M6 Evals (25+ intents script + metrics) | 🟡 Intents copied; harness to be built (Phase B6) |
+| M6 Evals (25+ intents script + metrics) | 🟡 Harness implemented (`backend/evals/run_evals.py`); local validation 10/10 unique intents pass; live Render baseline pending latest commit/env deploy |
 | G1 Streaming replies + visible tool-call trace | ✅ Backend SSE events; frontend pending |
 | G2 Preference memory | ⬜ Not started |
 | G3 Live order tracking (SSE) | ✅ Backend `/api/orders/{id}/events`; frontend pending |
