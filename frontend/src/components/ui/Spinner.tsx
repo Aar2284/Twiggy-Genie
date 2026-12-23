@@ -1,3 +1,7 @@
-export default function Spinner() {
-  return <span aria-label="Loading">Loading…</span>
+export default function Spinner({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <span className="spinner" role="status">
+      {label}
+    </span>
+  )
 }

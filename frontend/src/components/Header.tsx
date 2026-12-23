@@ -1,6 +1,8 @@
 import { Link, NavLink } from 'react-router-dom'
+import { useAuth } from '../state/AuthContext'
 
 export default function Header() {
+  const { user, logout } = useAuth()
   return (
     <header className="app-header">
       <Link to="/chat" className="brand">
@@ -12,6 +14,12 @@ export default function Header() {
         <NavLink to="/orders">Orders</NavLink>
         <NavLink to="/profile">Profile</NavLink>
       </nav>
+      <div className="header-user">
+        {user?.name && <span className="muted">{user.name}</span>}
+        <button type="button" className="button-secondary" onClick={logout}>
+          Log out
+        </button>
+      </div>
     </header>
   )
 }
