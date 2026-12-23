@@ -198,6 +198,12 @@ function orderFromCart(
   })
 }
 
+let resetMockStateHandler: (() => void) | null = null
+
+export function resetMockClientState(): void {
+  resetMockStateHandler?.()
+}
+
 export function createMockClient(): ApiClient {
   let currentUser: User = clone(mockVegUser)
   let cart: Cart = clone(mockEmptyCart)
@@ -205,13 +211,24 @@ export function createMockClient(): ApiClient {
   let orders: Order[] = clone(mockOrders)
   let orderSeq = 0
   let confirmationSeq = 0
-  const chatState: MockChatState = createMockChatState()
+  let chatState: MockChatState = createMockChatState()
   let chatSessions: ChatSession[] = [clone(mockChatSession)]
   const syncChatCart = () => {
     chatState.cart = clone(cart)
     chatState.pendingPreview = null
     chatState.overBudgetConfirms = 0
   }
+  const resetState = () => {
+    currentUser = clone(mockVegUser)
+    cart = clone(mockEmptyCart)
+    pendingPreview = null
+    orders = clone(mockOrders)
+    orderSeq = 0
+    confirmationSeq = 0
+    chatState = createMockChatState()
+    chatSessions = [clone(mockChatSession)]
+  }
+  resetMockStateHandler = resetState
 
   return {
     async health(): Promise<HealthResponse> {

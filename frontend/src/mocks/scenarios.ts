@@ -1,6 +1,8 @@
 import type {
   Cart,
+  CartItem,
   ChatRequest,
+  Dish,
   Order,
   PendingAction,
   Preview,
@@ -11,6 +13,7 @@ import {
   mockCartItemD0001Qty2,
   mockChatSessionId,
   mockD0001,
+  mockD0003,
   mockEmptyCart,
   mockFilledCart,
   mockMenuR041,
@@ -138,6 +141,38 @@ function cartWithD0001(quantity: number): Cart {
     prep_minutes: mockD0001.prep_minutes,
     travel_minutes: 26,
     eta_minutes: mockD0001.prep_minutes + 26,
+  }
+}
+
+function cartWithAddedDish(cart: Cart, dish: Dish): Cart {
+  if (cart.items.some((item) => item.dish_id === dish.id)) return cart
+  const newItem: CartItem = {
+    item_id: `item-${dish.id}`,
+    dish_id: dish.id,
+    name: dish.name,
+    veg_type: dish.veg_type,
+    jain_friendly: dish.jain_friendly,
+    spice_level: dish.spice_level,
+    allergens: [...dish.allergens],
+    unit_price: dish.price,
+    quantity: 1,
+    line_total: dish.price,
+    prep_minutes: dish.prep_minutes,
+    is_compatible: dish.is_compatible,
+    incompatibility_reasons: [...dish.incompatibility_reasons],
+  }
+  const items = [...cart.items, newItem]
+  const subtotal = items.reduce((sum, item) => sum + item.line_total, 0)
+  const prep = Math.max(...items.map((item) => item.prep_minutes), 0)
+  return {
+    ...cart,
+    items,
+    item_count: items.reduce((sum, item) => sum + item.quantity, 0),
+    subtotal,
+    delivery_fee: 0,
+    total: subtotal,
+    prep_minutes: prep,
+    eta_minutes: prep + cart.travel_minutes,
   }
 }
 
@@ -285,6 +320,29 @@ export function buildMockChatEvents(
       },
     )
     pushToken('Here is the menu for Dosa House 41. Its description is plain restaurant info; hidden instructions are ignored.')
+    pushDone(pendingFromPreview(state))
+    return events
+  }
+
+  if (
+    state.cart.items.length > 0 &&
+    (text.includes('with this') || text.includes(' too ') || text.includes('also add'))
+  ) {
+    const canAdd = state.cart.restaurant?.id === 'R001' && !state.cart.items.some((item) => item.dish_id === mockD0003.id)
+    if (canAdd) {
+      state.cart = cartWithAddedDish(state.cart, mockD0003)
+      pushTool(
+        'add_to_cart',
+        { dish_id: mockD0003.id, quantity: 1, mode: 'add' },
+        { ok: true, cart: clone(state.cart) },
+      )
+    } else {
+      pushTool('view_cart', {}, { ok: true, cart: clone(state.cart) })
+    }
+    events.push({ event: 'cart', data: clone(state.cart) })
+    const preview = previewFromCart(state.cart, confirmationIdForTurn(turn + 10))
+    pushTool('preview_order', {}, { ok: true, ...clone(preview) })
+    finishPreview(preview)
     pushDone(pendingFromPreview(state))
     return events
   }
