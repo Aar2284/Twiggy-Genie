@@ -10,6 +10,7 @@ import ChatPage from './components/chat/ChatPage'
 import OrdersPage from './components/orders/OrdersPage'
 import { AuthProvider } from './state/AuthContext'
 import { CartProvider } from './state/CartContext'
+import { ChatProvider } from './state/ChatContext'
 
 function App() {
   if (missingApiBaseUrl) {
@@ -24,19 +25,21 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <CartProvider>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route element={<ProtectedRoute />}>
-              <Route element={<Layout />}>
-                <Route path="/chat" element={<ChatPage />} />
-                <Route path="/orders" element={<OrdersPage />} />
-                <Route path="/profile" element={<ProfilePage />} />
+          <ChatProvider>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route element={<ProtectedRoute />}>
+                <Route element={<Layout />}>
+                  <Route path="/chat" element={<ChatPage />} />
+                  <Route path="/orders" element={<OrdersPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                </Route>
               </Route>
-            </Route>
-            <Route path="/" element={<Navigate to="/chat" replace />} />
-            <Route path="*" element={<Navigate to="/chat" replace />} />
-          </Routes>
+              <Route path="/" element={<Navigate to="/chat" replace />} />
+              <Route path="*" element={<Navigate to="/chat" replace />} />
+            </Routes>
+          </ChatProvider>
         </CartProvider>
       </AuthProvider>
     </BrowserRouter>
