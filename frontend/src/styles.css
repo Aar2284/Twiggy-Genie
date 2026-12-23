@@ -824,3 +824,93 @@ button:disabled {
   font-size: 0.78rem;
   color: var(--muted);
 }
+
+.preview-item-rich {
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.preview-item-main {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.preview-item-price {
+  display: grid;
+  justify-items: end;
+  gap: 0.15rem;
+  white-space: nowrap;
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.08rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--surface-muted);
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.badge-veg {
+  background: #e9f7f0;
+  color: var(--success);
+}
+
+.badge-egg {
+  background: #fff7e6;
+  color: var(--warning);
+}
+
+.badge-nonveg {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.badge-jain {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.badge-allergen {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.order-status-bubble {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 90%;
+  padding: 0.4rem 0.7rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.order-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.order-status-bubble.status-delivered .order-status-dot {
+  background: var(--success);
+}
+
+.order-status-bubble.status-cancelled .order-status-dot {
+  background: var(--danger);
+}

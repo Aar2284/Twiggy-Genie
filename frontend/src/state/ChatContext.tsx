@@ -70,12 +70,21 @@ export interface ErrorThreadItem {
   code?: string
 }
 
+export interface OrderStatusThreadItem {
+  kind: 'order_status'
+  id: string
+  orderId: string
+  status: Order['status']
+  message: string
+}
+
 export type ChatThreadItem =
   | MessageThreadItem
   | ClarificationThreadItem
   | PreviewThreadItem
   | OrderThreadItem
   | ErrorThreadItem
+  | OrderStatusThreadItem
 
 export interface ChatContextValue {
   sessionId: string | null
@@ -89,6 +98,8 @@ export interface ChatContextValue {
   stopStreaming: () => void
   retryLastMessage: () => void
   resetChat: () => void
+  cancelOrder: (orderId: string) => Promise<void>
+  cancellingOrderId: string | null
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null)
@@ -119,6 +130,23 @@ function messageItemFromSession(message: ChatMessage): MessageThreadItem {
   }
 }
 
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const finish = () => {
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, ms)
+    const onAbort = () => finish()
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function errorCodeFromResult(result: unknown): string | undefined {
   if (!result || typeof result !== 'object') return undefined
   const error = (result as { error?: unknown }).error
@@ -139,14 +167,132 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [streamError, setStreamError] = useState<string | null>(null)
   const [failedMessage, setFailedMessage] = useState<string | null>(null)
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const abortingRef = useRef(false)
   const initializedUserIdRef = useRef<string | null>(null)
+  const statusByOrderRef = useRef<Record<string, Order['status']>>({})
+  const trackControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const stalePreviewRef = useRef(false)
   const userId = user?.id ?? null
+
+  const applyOrderToThread = useCallback((order: Order) => {
+    const previousStatus = statusByOrderRef.current[order.id]
+    statusByOrderRef.current[order.id] = order.status
+    setThread((prev) => {
+      const existingIndex = prev.findIndex((item) => item.kind === 'order' && item.order.id === order.id)
+      let next: ChatThreadItem[]
+      if (existingIndex >= 0) {
+        next = prev.map((item, index) =>
+          index === existingIndex && item.kind === 'order' ? { ...item, order } : item,
+        )
+      } else {
+        next = [...prev, { kind: 'order', id: `order-${order.id}`, order }]
+      }
+      if (previousStatus !== order.status) {
+        next = [
+          ...next,
+          {
+            kind: 'order_status',
+            id: nextLocalId('order-status'),
+            orderId: order.id,
+            status: order.status,
+            message: `Your order from ${order.restaurant.name} is ${order.status.replace(/_/g, ' ')}`,
+          },
+        ]
+      }
+      return next
+    })
+  }, [])
+
+  const trackOrder = useCallback(
+    async (orderId: string) => {
+      const existingController = trackControllersRef.current.get(orderId)
+      if (existingController) existingController.abort()
+      const controller = new AbortController()
+      trackControllersRef.current.set(orderId, controller)
+      let terminal = false
+      let attempt = 0
+
+      try {
+        while (!controller.signal.aborted && !terminal) {
+          try {
+            await api.streamOrderEvents(
+              orderId,
+              (event) => {
+                if (event.event === 'order_status') {
+                  applyOrderToThread(event.data.order)
+                  if (event.data.is_terminal) terminal = true
+                } else if (event.event === 'done') {
+                  terminal = true
+                }
+              },
+              controller.signal,
+            )
+            if (terminal) break
+            throw new Error('Order stream ended before completion')
+          } catch (error) {
+            if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+              return
+            }
+            attempt += 1
+            try {
+              const snapshot = await api.getOrder(orderId)
+              applyOrderToThread(snapshot)
+              if (snapshot.status === 'DELIVERED' || snapshot.status === 'CANCELLED') {
+                terminal = true
+                break
+              }
+            } catch (refreshError) {
+              if (
+                controller.signal.aborted ||
+                (refreshError instanceof Error && refreshError.name === 'AbortError')
+              ) {
+                return
+              }
+            }
+            const backoff = Math.min(15000, 1000 * 2 ** Math.min(attempt - 1, 4))
+            await sleepWithAbort(backoff, controller.signal)
+          }
+        }
+      } finally {
+        if (trackControllersRef.current.get(orderId) === controller) {
+          trackControllersRef.current.delete(orderId)
+        }
+      }
+    },
+    [applyOrderToThread],
+  )
+
+  const abortOrderStreams = useCallback(() => {
+    for (const controller of trackControllersRef.current.values()) controller.abort()
+    trackControllersRef.current.clear()
+  }, [])
+
+  const cancelOrder = useCallback(
+    async (orderId: string) => {
+      setCancellingOrderId(orderId)
+      try {
+        const cancelled = await api.cancelOrder(orderId)
+        applyOrderToThread(cancelled)
+        const controller = trackControllersRef.current.get(orderId)
+        if (controller) controller.abort()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not cancel order.'
+        setThread((prev) => [...prev, { kind: 'error', id: nextLocalId('error'), message }])
+      } finally {
+        setCancellingOrderId(null)
+      }
+    },
+    [applyOrderToThread],
+  )
 
   useEffect(() => {
     abortRef.current?.abort()
+    abortOrderStreams()
     abortingRef.current = false
+    statusByOrderRef.current = {}
+    stalePreviewRef.current = false
     setStreaming(false)
     setStreamError(null)
     setFailedMessage(null)
@@ -171,8 +317,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (latest) {
           const detail = await api.getChatSession(latest.session_id)
           if (cancelled) return
+          const restoredThread: ChatThreadItem[] = detail.messages.map(messageItemFromSession)
+          if (detail.pending_action?.type === 'preview_confirmation') {
+            try {
+              const cart = await api.getCart()
+              if (!cancelled && cart.restaurant && cart.items.length > 0) {
+                const pending = detail.pending_action
+                const preview: Preview = {
+                  confirmation_id: pending.confirmation_id,
+                  expires_at: new Date(Date.now() + 600_000).toISOString(),
+                  expires_in_seconds: 600,
+                  restaurant: cart.restaurant,
+                  items: cart.items,
+                  item_count: cart.item_count,
+                  subtotal: cart.subtotal,
+                  delivery_fee: cart.delivery_fee,
+                  total: pending.total ?? cart.total,
+                  prep_minutes: cart.prep_minutes,
+                  travel_minutes: cart.travel_minutes,
+                  eta_minutes: cart.eta_minutes ?? cart.prep_minutes + cart.travel_minutes,
+                  requires_extra_confirmation: pending.requires_extra_confirmation,
+                  over_budget_threshold: 2000,
+                  delivery_address: user?.address ?? 'your saved address',
+                  warnings: cart.warnings,
+                }
+                restoredThread.push({
+                  kind: 'preview',
+                  id: `preview-${preview.confirmation_id}`,
+                  confirmationId: preview.confirmation_id,
+                  preview,
+                  superseded: false,
+                })
+              }
+            } catch {
+              // Cart may have changed or expired; user can ask Genie to preview again.
+            }
+          }
+          if (cancelled) return
           setSessionId(detail.session_id)
-          setThread(detail.messages.map(messageItemFromSession))
+          setThread(restoredThread)
           setPendingAction(detail.pending_action)
         }
       } catch {
@@ -185,7 +368,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [userId])
+  }, [userId, abortOrderStreams])
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort()
+      abortOrderStreams()
+    },
+    [abortOrderStreams],
+  )
 
   const sendMessage = useCallback(
     async (rawMessage: string) => {
@@ -320,6 +511,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 break
               case 'order': {
                 const order = event.data
+                delete statusByOrderRef.current[order.id]
                 setThread((prev) => [
                   ...prev
                     .map((item) => (item.kind === 'preview' ? { ...item, superseded: true } : item))
@@ -328,19 +520,40 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 ])
                 setPendingAction(null)
                 void refreshCart()
+                void trackOrder(order.id)
                 break
               }
               case 'error': {
                 const err = (event.data as SSEEventMap['error']).error
-                setThread((prev) => [
-                  ...prev,
-                  { kind: 'error', id: nextLocalId('error'), message: err.message, code: err.code },
-                ])
+                const staleCodes = ['CONFIRMATION_STALE', 'CONFIRMATION_EXPIRED', 'CONFIRMATION_USED']
+                if (staleCodes.includes(err.code)) {
+                  stalePreviewRef.current = true
+                  setPendingAction(null)
+                  setThread((prev) => [
+                    ...prev.map((item) => (item.kind === 'preview' ? { ...item, superseded: true } : item)),
+                    {
+                      kind: 'error',
+                      id: nextLocalId('error'),
+                      message: `${err.message} Ask Genie to preview again.`,
+                      code: err.code,
+                    },
+                  ])
+                } else {
+                  setThread((prev) => [
+                    ...prev,
+                    { kind: 'error', id: nextLocalId('error'), message: err.message, code: err.code },
+                  ])
+                }
                 break
               }
               case 'done':
                 doneReceived = true
-                setPendingAction(event.data.pending_action)
+                if (stalePreviewRef.current) {
+                  stalePreviewRef.current = false
+                  setPendingAction(null)
+                } else {
+                  setPendingAction(event.data.pending_action)
+                }
                 updateAssistant((item) => ({ ...item, streaming: false }))
                 setStreaming(false)
                 break
@@ -366,7 +579,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         abortRef.current = null
       }
     },
-    [sessionId, streaming, setCart, refreshCart],
+    [sessionId, streaming, setCart, refreshCart, trackOrder],
   )
 
   const stopStreaming = useCallback(() => {
@@ -387,13 +600,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     abortingRef.current = true
     abortRef.current?.abort()
     abortRef.current = null
+    abortOrderStreams()
+    statusByOrderRef.current = {}
+    stalePreviewRef.current = false
     setStreaming(false)
     setSessionId(null)
     setThread([])
     setPendingAction(null)
     setStreamError(null)
     setFailedMessage(null)
-  }, [])
+    setCancellingOrderId(null)
+  }, [abortOrderStreams])
 
   const value = useMemo<ChatContextValue>(
     () => ({
@@ -408,6 +625,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stopStreaming,
       retryLastMessage,
       resetChat,
+      cancelOrder,
+      cancellingOrderId,
     }),
     [
       sessionId,
@@ -421,6 +640,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stopStreaming,
       retryLastMessage,
       resetChat,
+      cancelOrder,
+      cancellingOrderId,
     ],
   )
 

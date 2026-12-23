@@ -290,13 +290,22 @@ export function buildMockChatEvents(
   }
 
   if (text.includes('make it two')) {
-    const hadItems = state.cart.items.length > 0
-    const dishId = hadItems ? state.cart.items[0].dish_id : 'D0001'
-    const addQty = hadItems ? 1 : 2
-    state.cart = hadItems ? incrementFirstItem(state.cart) : cartWithD0001(2)
+    if (state.cart.items.length === 0) {
+      state.pendingPreview = null
+      const question = 'Two of what? Your cart is empty — tell me which dish you would like.'
+      pushToken(question)
+      events.push({
+        event: 'clarification',
+        data: { question, options: ['Order something spicy', 'Show popular dishes'] },
+      })
+      pushDone({ type: 'clarification' })
+      return events
+    }
+    const dishId = state.cart.items[0].dish_id
+    state.cart = incrementFirstItem(state.cart)
     pushTool(
       'add_to_cart',
-      { dish_id: dishId, quantity: addQty, mode: 'add' },
+      { dish_id: dishId, quantity: 1, mode: 'add' },
       { ok: true, cart: clone(state.cart) },
     )
     events.push({ event: 'cart', data: clone(state.cart) })

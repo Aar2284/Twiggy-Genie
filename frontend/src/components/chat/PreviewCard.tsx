@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Preview } from '../../types/contract'
+import type { Preview, VegType } from '../../types/contract'
 
 interface PreviewCardProps {
   preview: Preview
@@ -13,6 +13,12 @@ function rupees(value: number): string {
   return `₹${value.toLocaleString('en-IN')}`
 }
 
+function dietLabel(vegType: VegType): string {
+  if (vegType === 'veg') return 'Veg'
+  if (vegType === 'egg') return 'Egg'
+  return 'Non-veg'
+}
+
 export default function PreviewCard({
   preview,
   superseded = false,
@@ -21,6 +27,7 @@ export default function PreviewCard({
   confirmDisabled = false,
 }: PreviewCardProps) {
   const [now, setNow] = useState(() => Date.now())
+  const [clicked, setClicked] = useState(false)
 
   useEffect(() => {
     if (superseded) return
@@ -28,11 +35,16 @@ export default function PreviewCard({
     return () => window.clearInterval(timer)
   }, [superseded])
 
+  useEffect(() => {
+    if (!confirmDisabled) setClicked(false)
+  }, [confirmDisabled])
+
   const expiresAt = new Date(preview.expires_at).getTime()
   const remainingSeconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
   const expired = remainingSeconds <= 0
   const minutes = Math.floor(remainingSeconds / 60)
   const seconds = String(remainingSeconds % 60).padStart(2, '0')
+  const actionsDisabled = confirmDisabled || clicked || expired || superseded
 
   return (
     <div className={`card inline-card preview-card${superseded ? ' superseded' : ''}`}>
@@ -43,23 +55,42 @@ export default function PreviewCard({
           <span className="muted">{preview.restaurant.city}</span>
         </div>
         <span className={`preview-expiry${expired ? ' expired' : ''}`}>
-          {superseded ? 'Superseded' : expired ? 'Preview expired' : `Expires in ${minutes}:${seconds}`}
+          {superseded
+            ? 'Superseded'
+            : expired
+              ? 'Preview expired — ask Genie to preview again'
+              : `Expires in ${minutes}:${seconds}`}
         </span>
       </div>
 
       {preview.requires_extra_confirmation && (
         <div className="preview-warning">
-          Total {rupees(preview.total)} is above ₹2,000 — you will be asked to confirm again.
+          Total {rupees(preview.total)} is above ₹2,000. Confirm again to place this order.
         </div>
       )}
 
       <ul className="preview-items">
         {preview.items.map((item) => (
-          <li key={item.item_id} className="preview-item">
-            <span>
-              <span className="cart-qty">{item.quantity}×</span> {item.name}
-            </span>
-            <span>{rupees(item.line_total)}</span>
+          <li key={item.item_id} className="preview-item preview-item-rich">
+            <div className="preview-item-main">
+              <div>
+                <span className="cart-qty">{item.quantity}×</span> {item.name}
+              </div>
+              <div className="badge-row">
+                <span className={`badge badge-${item.veg_type}`}>{dietLabel(item.veg_type)}</span>
+                {item.jain_friendly && <span className="badge badge-jain">Jain</span>}
+                <span className="badge">Spice {item.spice_level}/5</span>
+                {item.allergens.map((allergen) => (
+                  <span key={allergen} className="badge badge-allergen">
+                    {allergen}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="preview-item-price">
+              <span className="muted">{rupees(item.unit_price)} each</span>
+              <strong>{rupees(item.line_total)}</strong>
+            </div>
           </li>
         ))}
       </ul>
@@ -93,15 +124,30 @@ export default function PreviewCard({
         </ul>
       )}
 
-      {!superseded && !expired && (onConfirm || onModify) && (
+      {!superseded && (onConfirm || onModify) && (
         <div className="inline-card-actions">
           {onModify && (
-            <button type="button" className="button-secondary" onClick={onModify} disabled={confirmDisabled}>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                setClicked(true)
+                onModify()
+              }}
+              disabled={actionsDisabled}
+            >
               Modify
             </button>
           )}
           {onConfirm && (
-            <button type="button" onClick={onConfirm} disabled={confirmDisabled}>
+            <button
+              type="button"
+              onClick={() => {
+                setClicked(true)
+                onConfirm()
+              }}
+              disabled={actionsDisabled}
+            >
               {preview.requires_extra_confirmation
                 ? `Yes, place this ${rupees(preview.total)} order`
                 : 'Yes, place order'}

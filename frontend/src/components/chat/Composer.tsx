@@ -22,6 +22,7 @@ export default function Composer() {
   return (
     <div className="composer">
       <textarea
+        id="genie-composer"
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={handleKeyDown}

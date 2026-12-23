@@ -1,11 +1,19 @@
 import type { Order } from '../../types/contract'
 import OrderTimeline from '../orders/OrderTimeline'
 
+interface OrderCardProps {
+  order: Order
+  onCancel?: (orderId: string) => void
+  cancelling?: boolean
+}
+
 function rupees(value: number): string {
   return `₹${value.toLocaleString('en-IN')}`
 }
 
-export default function OrderCard({ order }: { order: Order }) {
+export default function OrderCard({ order, onCancel, cancelling = false }: OrderCardProps) {
+  const isTerminal = order.status === 'DELIVERED' || order.status === 'CANCELLED'
+  const canCancel = order.can_cancel && !isTerminal
   return (
     <div className="card inline-card order-card">
       <div className="inline-card-header">
@@ -45,6 +53,19 @@ export default function OrderCard({ order }: { order: Order }) {
 
       <p className="muted preview-address">Delivering to {order.delivery_address}</p>
       <OrderTimeline order={order} />
+
+      {canCancel && onCancel && (
+        <div className="inline-card-actions">
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => onCancel(order.id)}
+            disabled={cancelling}
+          >
+            {cancelling ? 'Cancelling…' : 'Cancel order'}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

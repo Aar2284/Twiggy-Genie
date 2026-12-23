@@ -3,6 +3,7 @@ import ErrorBanner from '../ui/ErrorBanner'
 import ClarificationCard from './ClarificationCard'
 import MessageBubble from './MessageBubble'
 import OrderCard from './OrderCard'
+import OrderStatusBubble from './OrderStatusBubble'
 import PreviewCard from './PreviewCard'
 
 const STARTER_PROMPTS = [
@@ -12,7 +13,7 @@ const STARTER_PROMPTS = [
 ]
 
 export default function MessageList() {
-  const { thread, sendMessage, streaming } = useChat()
+  const { thread, sendMessage, streaming, pendingAction, cancelOrder, cancellingOrderId } = useChat()
 
   if (thread.length === 0) {
     return (
@@ -51,10 +52,39 @@ export default function MessageList() {
                 disabled={streaming}
               />
             )
-          case 'preview':
-            return <PreviewCard key={item.id} preview={item.preview} superseded={item.superseded} />
+          case 'preview': {
+            const isActive =
+              pendingAction?.type === 'preview_confirmation' &&
+              pendingAction.confirmation_id === item.confirmationId
+            return (
+              <PreviewCard
+                key={item.id}
+                preview={item.preview}
+                superseded={Boolean(item.superseded) || !isActive}
+                confirmDisabled={streaming}
+                onConfirm={() =>
+                  void sendMessage(
+                    item.preview.requires_extra_confirmation ? 'yes, confirm above 2000' : 'yes',
+                  )
+                }
+                onModify={() => {
+                  const element = document.getElementById('genie-composer')
+                  if (element instanceof HTMLTextAreaElement) element.focus()
+                }}
+              />
+            )
+          }
           case 'order':
-            return <OrderCard key={item.id} order={item.order} />
+            return (
+              <OrderCard
+                key={item.id}
+                order={item.order}
+                cancelling={cancellingOrderId === item.order.id}
+                onCancel={(orderId) => void cancelOrder(orderId)}
+              />
+            )
+          case 'order_status':
+            return <OrderStatusBubble key={item.id} message={item.message} status={item.status} />
           case 'error':
             return <ErrorBanner key={item.id} message={item.code ? `${item.code}: ${item.message}` : item.message} />
           default:
