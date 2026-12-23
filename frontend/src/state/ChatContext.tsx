@@ -78,6 +78,12 @@ export interface OrderStatusThreadItem {
   message: string
 }
 
+export interface NoticeThreadItem {
+  kind: 'notice'
+  id: string
+  message: string
+}
+
 export type ChatThreadItem =
   | MessageThreadItem
   | ClarificationThreadItem
@@ -85,6 +91,7 @@ export type ChatThreadItem =
   | OrderThreadItem
   | ErrorThreadItem
   | OrderStatusThreadItem
+  | NoticeThreadItem
 
 export interface ChatContextValue {
   sessionId: string | null
@@ -100,6 +107,7 @@ export interface ChatContextValue {
   resetChat: () => void
   cancelOrder: (orderId: string) => Promise<void>
   cancellingOrderId: string | null
+  invalidatePreview: () => void
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null)
@@ -596,6 +604,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     void sendMessage(message)
   }, [failedMessage, streaming, sendMessage])
 
+  const invalidatePreview = useCallback(() => {
+    setThread((prev) => {
+      const hasActivePreview = prev.some((item) => item.kind === 'preview' && !item.superseded)
+      if (!hasActivePreview) return prev
+      return [
+        ...prev.map((item) => (item.kind === 'preview' ? { ...item, superseded: true } : item)),
+        {
+          kind: 'notice',
+          id: nextLocalId('notice'),
+          message: 'Cart changed — ask Genie to preview again.',
+        },
+      ]
+    })
+    setPendingAction((current) => (current?.type === 'preview_confirmation' ? null : current))
+  }, [])
+
   const resetChat = useCallback(() => {
     abortingRef.current = true
     abortRef.current?.abort()
@@ -627,6 +651,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetChat,
       cancelOrder,
       cancellingOrderId,
+      invalidatePreview,
     }),
     [
       sessionId,
@@ -642,6 +667,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetChat,
       cancelOrder,
       cancellingOrderId,
+      invalidatePreview,
     ],
   )
 

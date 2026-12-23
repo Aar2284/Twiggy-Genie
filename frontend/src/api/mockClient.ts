@@ -207,6 +207,11 @@ export function createMockClient(): ApiClient {
   let confirmationSeq = 0
   const chatState: MockChatState = createMockChatState()
   let chatSessions: ChatSession[] = [clone(mockChatSession)]
+  const syncChatCart = () => {
+    chatState.cart = clone(cart)
+    chatState.pendingPreview = null
+    chatState.overBudgetConfirms = 0
+  }
 
   return {
     async health(): Promise<HealthResponse> {
@@ -340,6 +345,7 @@ export function createMockClient(): ApiClient {
           throw new ApiError('CART_ITEM_NOT_FOUND', 'Dish is not in your cart', 404)
         }
         cart = recalcCart({ ...cart, items: cart.items.filter((item) => item.dish_id !== dish.id) })
+        syncChatCart()
         return clone(cart)
       }
       if (!restaurant || !restaurant.is_open) {
@@ -373,6 +379,7 @@ export function createMockClient(): ApiClient {
         restaurant: cartRestaurant(restaurant),
         items,
       })
+      syncChatCart()
       return clone(cart)
     },
 
@@ -390,6 +397,7 @@ export function createMockClient(): ApiClient {
           item.item_id === itemId ? { ...item, quantity, line_total: item.unit_price * quantity } : item,
         ),
       })
+      syncChatCart()
       return clone(cart)
     },
 
@@ -399,12 +407,14 @@ export function createMockClient(): ApiClient {
         throw new ApiError('CART_ITEM_NOT_FOUND', 'Cart item not found', 404)
       }
       cart = recalcCart({ ...cart, items: cart.items.filter((item) => item.item_id !== itemId) })
+      syncChatCart()
       return clone(cart)
     },
 
     async clearCart(): Promise<Cart> {
       await wait()
       cart = clone(mockEmptyCart)
+      syncChatCart()
       return clone(cart)
     },
 
@@ -503,6 +513,9 @@ export function createMockClient(): ApiClient {
       if (payload.session_id) chatState.sessionId = payload.session_id
       try {
         for await (const event of mockChatStream(payload, chatState, { delayMs: 35, signal })) {
+          if (event.event === 'cart') {
+            cart = clone(event.data)
+          }
           onEvent(event as unknown as ChatStreamEvent)
         }
       } catch (error) {

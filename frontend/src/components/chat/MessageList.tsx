@@ -85,6 +85,12 @@ export default function MessageList() {
             )
           case 'order_status':
             return <OrderStatusBubble key={item.id} message={item.message} status={item.status} />
+          case 'notice':
+            return (
+              <div key={item.id} className="notice-bubble" role="status">
+                {item.message}
+              </div>
+            )
           case 'error':
             return <ErrorBanner key={item.id} message={item.code ? `${item.code}: ${item.message}` : item.message} />
           default:

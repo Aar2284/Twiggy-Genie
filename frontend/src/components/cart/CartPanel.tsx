@@ -1,11 +1,25 @@
 import { useCart } from '../../state/CartContext'
+import { useChat } from '../../state/ChatContext'
+import ErrorBanner from '../ui/ErrorBanner'
+import CartItemRow from './CartItemRow'
 
 function rupees(value: number): string {
   return `₹${value.toLocaleString('en-IN')}`
 }
 
 export default function CartPanel() {
-  const { cart, loading, error } = useCart()
+  const {
+    cart,
+    loading,
+    error,
+    busyItemId,
+    clearing,
+    updateQuantity,
+    removeItem,
+    clearCart,
+    clearError,
+  } = useCart()
+  const { invalidatePreview, sendMessage, streaming } = useChat()
 
   if (loading && !cart) {
     return (
@@ -20,37 +34,80 @@ export default function CartPanel() {
     return (
       <section className="card cart-panel" aria-label="Cart">
         <h2>Your cart</h2>
-        <p className="muted">Your cart is empty. Ask Genie to add something.</p>
+        <p className="muted">Ask Genie to find something.</p>
+        {error && <ErrorBanner message={error} />}
       </section>
     )
   }
 
+  const handleQuantity = async (itemId: string, quantity: number) => {
+    const ok = await updateQuantity(itemId, quantity)
+    if (ok) invalidatePreview()
+  }
+
+  const handleRemove = async (itemId: string) => {
+    const ok = await removeItem(itemId)
+    if (ok) invalidatePreview()
+  }
+
+  const handleClear = async () => {
+    const ok = await clearCart()
+    if (ok) invalidatePreview()
+  }
+
+  const handlePreviewWithGenie = () => {
+    void sendMessage('preview my order')
+  }
+
   return (
     <section className="card cart-panel" aria-label="Cart">
-      <h2>Your cart</h2>
-      {error && <p className="field-error">{error}</p>}
+      <div className="cart-panel-heading">
+        <h2>Your cart</h2>
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => void handleClear()}
+          disabled={clearing || Boolean(busyItemId)}
+        >
+          {clearing ? 'Clearing…' : 'Clear cart'}
+        </button>
+      </div>
+
+      {error && (
+        <div className="cart-error-row">
+          <ErrorBanner message={error} />
+          <button type="button" className="link-button" onClick={clearError}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {cart.restaurant && (
         <div className="cart-restaurant">
           <strong>{cart.restaurant.name}</strong>
-          <span className="muted">{cart.restaurant.city}</span>
+          <span className="muted">
+            {cart.restaurant.cuisine} · {cart.restaurant.city}
+          </span>
           {!cart.restaurant.accepting_orders && (
             <div className="cart-warning">This restaurant is closed and cannot accept orders.</div>
           )}
         </div>
       )}
+
       <ul className="cart-items">
         {cart.items.map((item) => (
-          <li key={item.item_id} className="cart-item">
-            <div>
-              <span className="cart-qty">{item.quantity}×</span> {item.name}
-              {!item.is_compatible && (
-                <div className="cart-warning">Not compatible with your profile</div>
-              )}
-            </div>
-            <span>{rupees(item.line_total)}</span>
-          </li>
+          <CartItemRow
+            key={item.item_id}
+            item={item}
+            busy={busyItemId === item.item_id}
+            disabled={clearing}
+            onDecrease={() => void handleQuantity(item.item_id, Math.max(1, item.quantity - 1))}
+            onIncrease={() => void handleQuantity(item.item_id, Math.min(20, item.quantity + 1))}
+            onRemove={() => void handleRemove(item.item_id)}
+          />
         ))}
       </ul>
+
       {cart.warnings.length > 0 && (
         <ul className="cart-warnings">
           {cart.warnings.map((warning) => (
@@ -58,6 +115,7 @@ export default function CartPanel() {
           ))}
         </ul>
       )}
+
       <div className="cart-totals">
         <div>
           <span>Subtotal</span>
@@ -78,6 +136,15 @@ export default function CartPanel() {
           </div>
         )}
       </div>
+
+      <button
+        type="button"
+        className="button-secondary cart-preview-button"
+        onClick={handlePreviewWithGenie}
+        disabled={streaming || clearing || Boolean(busyItemId)}
+      >
+        Preview order with Genie
+      </button>
     </section>
   )
 }
