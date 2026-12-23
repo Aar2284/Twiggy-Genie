@@ -334,3 +334,13 @@ export interface SSEEventMap {
 }
 
 export type SSEEventName = keyof SSEEventMap
+
+export type ChatStreamEventName = Exclude<SSEEventName, 'order_status'>
+
+export type ChatStreamEvent = {
+  [K in ChatStreamEventName]: { event: K; data: SSEEventMap[K] }
+}[ChatStreamEventName]
+
+export type OrderStreamEvent =
+  | { event: 'order_status'; data: SSEEventMap['order_status'] }
+  | { event: 'done'; data: { order_id: string; status: 'DELIVERED' | 'CANCELLED' } }

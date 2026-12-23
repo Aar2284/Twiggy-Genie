@@ -73,7 +73,9 @@ function sleep(ms: number): Promise<void> {
 }
 
 function abortError(): Error {
-  return new Error('The operation was aborted')
+  const error = new Error('The operation was aborted')
+  error.name = 'AbortError'
+  return error
 }
 
 export function createMockChatState(): MockChatState {
@@ -91,7 +93,7 @@ function confirmationIdForTurn(turn: number): string {
   return `40000000-0000-4000-8000-${String(turn).padStart(12, '0')}`
 }
 
-function previewFromCart(cart: Cart, confirmationId: string): Preview {
+export function previewFromCart(cart: Cart, confirmationId: string): Preview {
   return {
     confirmation_id: confirmationId,
     expires_at: new Date(Date.now() + 600_000).toISOString(),

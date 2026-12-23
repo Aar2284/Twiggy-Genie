@@ -1,6 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { missingApiBaseUrl } from './config'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
+import ErrorBanner from './components/ui/ErrorBanner'
 import LoginPage from './components/auth/LoginPage'
 import ProfilePage from './components/auth/ProfilePage'
 import SignupPage from './components/auth/SignupPage'
@@ -9,9 +11,17 @@ import OrdersPage from './components/orders/OrdersPage'
 import { AuthProvider } from './state/AuthContext'
 
 function App() {
+  if (missingApiBaseUrl) {
+    return (
+      <main className="main-content">
+        <ErrorBanner message="Configuration error: VITE_API_BASE_URL is not set. Set it in Vercel and redeploy." />
+      </main>
+    )
+  }
+
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <BrowserRouter>
+      <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
@@ -25,8 +35,8 @@ function App() {
           <Route path="/" element={<Navigate to="/chat" replace />} />
           <Route path="*" element={<Navigate to="/chat" replace />} />
         </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 
