@@ -11,11 +11,13 @@ from app.agent.loop import (
 from app.agent.provider import ToolCallDelta
 from app.agent.yes_gate import (
     explicitly_requests_cart_replace,
+    extract_excluded_terms,
     extract_requested_max_eta_minutes,
     gate_decision,
     is_additive_request,
     is_explicit_yes,
     is_modification_or_negative,
+    wants_full_meal,
 )
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
@@ -112,6 +114,20 @@ def test_extract_requested_max_eta_minutes():
     assert extract_requested_max_eta_minutes("a dessert under 150") is None
     assert extract_requested_max_eta_minutes("order 10 paneer biryanis for the office") is None
     assert extract_requested_max_eta_minutes("spicy chinese food") is None
+
+
+def test_excluded_terms_and_full_meal_intent():
+    assert extract_excluded_terms("something spicy but avoid pizzas or burgers") == ["pizzas", "burgers"]
+    assert extract_excluded_terms("no peanuts, I am vegetarian") == ["peanuts"]
+    assert extract_excluded_terms("skip dosa and pav bhaji") == ["dosa", "pav bhaji"]
+    assert extract_excluded_terms("eaten as a whole lunch and not a snack") == []
+    assert extract_excluded_terms("something nice") == []
+
+    assert wants_full_meal("something light eaten as a whole lunch and not a snack")
+    assert wants_full_meal("I want a proper meal, not a snack")
+    assert wants_full_meal("suggest a main course")
+    assert not wants_full_meal("order a snack")
+    assert not wants_full_meal("something nice")
 
 
 def test_gate_decision_rules():

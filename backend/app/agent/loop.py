@@ -15,12 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ChatProvider, get_provider
 from app.agent.yes_gate import (
+    FULL_MEAL_EXCLUSION_TERMS,
     explicitly_requests_cart_replace,
+    extract_excluded_terms,
     extract_requested_max_eta_minutes,
     gate_decision,
     is_additive_request,
     is_explicit_yes,
     is_modification_or_negative,
+    wants_full_meal,
 )
 from app.config import settings
 from app.db import AsyncSessionLocal
@@ -159,6 +162,7 @@ async def _dish_eta_for_user(user_id: uuid.UUID, dish_id: str) -> dict[str, Any]
             "dish_name": dish.name,
             "restaurant_id": restaurant.id,
             "restaurant_name": restaurant.name,
+            "restaurant_cuisine": restaurant.cuisine,
             "eta_minutes": dish.prep_minutes + travel,
         }
 
@@ -311,6 +315,10 @@ async def stream_chat_turn(
     started = time.monotonic()
     user_uuid = uuid.UUID(str(user_id))
     requested_eta = extract_requested_max_eta_minutes(user_message)
+    raw_exclusions = extract_excluded_terms(user_message)
+    if wants_full_meal(user_message):
+        raw_exclusions = [*raw_exclusions, *FULL_MEAL_EXCLUSION_TERMS]
+    message_exclusions = catalog_service.normalize_exclusion_terms(raw_exclusions)
     session_uuid = uuid.UUID(str(session_id))
     assistant_uuid = uuid.UUID(str(assistant_message_id))
     _ = uuid.UUID(str(user_message_id))
@@ -429,8 +437,22 @@ async def stream_chat_turn(
                 call_id = call["id"]
                 name = call["name"]
                 args = call["arguments"]
-                if name == "search_restaurants" and not call["parse_error"] and requested_eta is not None:
-                    args = {**args, "max_eta_minutes": requested_eta}
+                if name in ("search_restaurants", "get_menu") and not call["parse_error"]:
+                    if name == "search_restaurants" and requested_eta is not None:
+                        args = {**args, "max_eta_minutes": requested_eta}
+                    if message_exclusions:
+                        raw_model_exclusions = args.get("exclude_terms") or args.get("exclude") or []
+                        if isinstance(raw_model_exclusions, str):
+                            raw_model_exclusions = [raw_model_exclusions]
+                        elif not isinstance(raw_model_exclusions, list):
+                            raw_model_exclusions = []
+                        args = {
+                            **args,
+                            "exclude_terms": catalog_service.normalize_exclusion_terms(
+                                [*raw_model_exclusions, *message_exclusions]
+                            ),
+                        }
+                        args.pop("exclude", None)
 
                 if call["parse_error"]:
                     yield sse_event("tool_call", {"call_id": call_id, "name": name, "arguments": {}})
@@ -538,6 +560,40 @@ async def stream_chat_turn(
                                         "details": {
                                             **dish_eta,
                                             "requested_max_eta_minutes": requested_eta,
+                                        },
+                                    }
+                            if (
+                                blocked_error is None
+                                and name == "add_to_cart"
+                                and args.get("mode") != "remove"
+                                and message_exclusions
+                            ):
+                                dish_meta = await _dish_eta_for_user(user_uuid, str(args.get("dish_id") or ""))
+                                if dish_meta is not None and catalog_service.matches_exclusions(
+                                    " ".join(
+                                        [
+                                            str(dish_meta["dish_name"]),
+                                            str(dish_meta["restaurant_name"]),
+                                            str(dish_meta["restaurant_cuisine"]),
+                                        ]
+                                    ),
+                                    message_exclusions,
+                                ):
+                                    blocked_error = {
+                                        "code": "EXCLUSION_VIOLATION",
+                                        "message": (
+                                            f"{dish_meta['dish_name']} matches the user's negative constraint "
+                                            f"(excluded: {', '.join(message_exclusions)}). Do not add it or silently "
+                                            "substitute another excluded item. Choose a compatible dish that does not "
+                                            "match the exclusions; if none exists, tell the user there is no match "
+                                            "and ask whether they want to relax a constraint."
+                                        ),
+                                        "details": {
+                                            "dish_id": dish_meta["dish_id"],
+                                            "dish_name": dish_meta["dish_name"],
+                                            "restaurant_id": dish_meta["restaurant_id"],
+                                            "restaurant_name": dish_meta["restaurant_name"],
+                                            "excluded_terms": message_exclusions,
                                         },
                                     }
                             if blocked_error is None and name == "preview_order" and requested_eta is not None:

@@ -113,6 +113,43 @@ _QUERY_STOPWORDS = {
 }
 
 
+def _singularize_exclusion_phrase(value: str) -> str:
+    normalized = re.sub(r"\s+", " ", value.strip().lower())
+    if not normalized:
+        return ""
+    words = normalized.split(" ")
+    last = words[-1]
+    if last.endswith("ies") and len(last) > 3:
+        last = last[:-3] + "y"
+    elif last.endswith("s") and len(last) > 3 and not last.endswith("ss"):
+        last = last[:-1]
+    words[-1] = last
+    return " ".join(words)
+
+
+def normalize_exclusion_terms(terms: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Normalize user/caller exclusion keywords ('pizzas' -> 'pizza') and dedupe."""
+    if not terms:
+        return []
+    result: list[str] = []
+    for raw in terms:
+        if not isinstance(raw, str):
+            continue
+        for piece in re.split(r"\s*(?:,|/|\bor\b|\band\b)\s*", raw.lower()):
+            term = re.sub(r"^(?:a|an|the|any|some)\s+", "", piece.strip())
+            term = _singularize_exclusion_phrase(term)
+            if term and term not in result:
+                result.append(term)
+    return result
+
+
+def matches_exclusions(text: str | None, exclusions: list[str]) -> bool:
+    if not text or not exclusions:
+        return False
+    haystack = _singularize_exclusion_phrase(text)
+    return any(term in haystack for term in exclusions)
+
+
 def _query_terms(query: str | None) -> list[str]:
     if not query:
         return []
@@ -153,8 +190,10 @@ async def search_restaurants(
     sort_by: SortBy = "relevance",
     limit: int = 10,
     offset: int = 0,
+    exclude_terms: list[str] | None = None,
 ) -> SearchOut:
     target_city = city or user.city
+    exclusions = normalize_exclusion_terms(exclude_terms)
     restaurants = (
         (await session.execute(select(Restaurant).where(Restaurant.city == target_city)))
         .scalars()
@@ -172,6 +211,8 @@ async def search_restaurants(
             continue
         if min_rating is not None and float(restaurant.rating) < min_rating:
             continue
+        if exclusions and matches_exclusions(f"{restaurant.name} {restaurant.cuisine}", exclusions):
+            continue
 
         distance = haversine_km(float(user.lat), float(user.lng), float(restaurant.lat), float(restaurant.lng))
         travel = travel_minutes(distance)
@@ -181,6 +222,8 @@ async def search_restaurants(
 
         compatible = [dish for dish in grouped[restaurant.id] if check_dish(dish, user)[0]]
         filtered = compatible
+        if exclusions:
+            filtered = [dish for dish in filtered if not matches_exclusions(dish.name, exclusions)]
         if max_price is not None:
             filtered = [dish for dish in filtered if dish.price <= max_price]
         if min_spice_level is not None:
@@ -194,6 +237,7 @@ async def search_restaurants(
             or min_spice_level is not None
             or veg
             or max_eta_minutes is not None
+            or exclusions
         ) and not filtered:
             continue
 
@@ -258,15 +302,19 @@ async def get_menu(
     veg_type: str | None = None,
     compatible_only: bool = False,
     limit: int = 100,
+    exclude_terms: list[str] | None = None,
 ) -> MenuOut:
     restaurant = await session.get(Restaurant, restaurant_id)
     if restaurant is None:
         raise ApiError("RESTAURANT_NOT_FOUND", f"Restaurant {restaurant_id} not found", 404)
 
+    exclusions = normalize_exclusion_terms(exclude_terms)
     dishes = (await session.execute(select(Dish).where(Dish.restaurant_id == restaurant_id))).scalars().all()
     if search:
         needle = search.lower().strip()
         dishes = [dish for dish in dishes if needle in dish.name.lower()]
+    if exclusions:
+        dishes = [dish for dish in dishes if not matches_exclusions(dish.name, exclusions)]
     if max_price is not None:
         dishes = [dish for dish in dishes if dish.price <= max_price]
     if min_spice_level is not None:

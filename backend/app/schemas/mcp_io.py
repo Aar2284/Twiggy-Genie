@@ -25,6 +25,13 @@ class SearchRestaurantsInput(BaseModel):
     min_rating: float | None = Field(default=None, ge=0, le=5)
     max_eta_minutes: int | None = Field(default=None, ge=0)
     min_spice_level: int | None = Field(default=None, ge=1, le=5)
+    exclude_terms: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Dish/restaurant/cuisine keywords to exclude from results, e.g. ['pizza', 'burger'] for "
+            "'avoid pizzas or burgers'. Matching dishes are removed and matching restaurants are skipped."
+        ),
+    )
     open_now: bool = Field(default=True, description="True hides closed restaurants; false includes them")
     sort_by: SortBy = "relevance"
     limit: int = Field(default=10, ge=1, le=20)
@@ -36,6 +43,10 @@ class GetMenuInput(BaseModel):
     max_price: float | None = Field(default=None, ge=0)
     min_spice_level: int | None = Field(default=None, ge=1, le=5)
     veg_type: VegType | None = None
+    exclude_terms: list[str] = Field(
+        default_factory=list,
+        description="Dish keywords to omit from the menu, e.g. ['pizza', 'burger'].",
+    )
     compatible_only: bool = Field(default=False, description="If true, return only dishes compatible with the user's diet/allergens")
     limit: int = Field(default=100, ge=1, le=200)
 

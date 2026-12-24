@@ -80,6 +80,108 @@ def extract_requested_max_eta_minutes(text: str) -> int | None:
     return None
 
 
+EXCLUSION_PATTERNS = [
+    re.compile(
+        r"\b(?:avoid|avoiding|excluding|exclude|skip|skipping|without|except)\s+([^.;!?]+)",
+        re.I,
+    ),
+    re.compile(r"\bno\s+([^.;!?]+)", re.I),
+    re.compile(
+        r"\b(?:don'?t|do\s+not)\s+(?:want|include|order|suggest|recommend|add|give\s+me)\s+([^.;!?]+)",
+        re.I,
+    ),
+    re.compile(
+        r"\bnot\s+(?:interested\s+in|want(?:ing)?|in\s+the\s+mood\s+for|a\s+fan\s+of)\s+([^.;!?]+)",
+        re.I,
+    ),
+]
+
+_EXCLUSION_SPLIT = re.compile(r"\s*(?:,|/|\bor\b|\band\b)\s*", re.I)
+
+_EXCLUSION_REJECT = {
+    "a", "an", "the", "any", "some", "something", "anything", "food", "items", "item",
+    "dishes", "dish", "meal", "meals", "lunch", "dinner", "snack", "snacks", "eaten",
+    "whole", "proper", "full", "complete", "main", "course", "please", "thanks", "i",
+    "me", "we", "us", "my", "your", "this", "that", "it", "them", "too", "spicy",
+    "light", "vegetarian", "vegan", "jain", "nonveg", "non-veg",
+}
+
+_FULL_MEAL_REJECT_MARKERS = (
+    "i am",
+    "i'm",
+    "vegetarian",
+    "vegan",
+    "jain",
+    "allergic",
+    "under ",
+    "arrives",
+    "arriving",
+    "minutes",
+    "mins",
+    "delivery",
+    "budget",
+    "rupees",
+    "eaten as",
+    "as a whole",
+    "not a snack",
+    "not snack",
+    "lunch",
+    "dinner",
+)
+
+FULL_MEAL_PATTERNS = [
+    re.compile(r"\b(?:whole|proper|full|complete|substantial)\s+(?:lunch|dinner|meal)\b", re.I),
+    re.compile(r"\b(?:not|isn'?t|rather\s+than|instead\s+of)\s+(?:a\s+)?snack\b", re.I),
+    re.compile(r"\bmain\s+course\b", re.I),
+    re.compile(r"\beat(?:en)?\s+as\s+(?:a\s+)?(?:lunch|dinner|meal)\b", re.I),
+]
+
+FULL_MEAL_EXCLUSION_TERMS = (
+    "street food",
+    "dessert",
+    "chaat",
+    "pani puri",
+    "vada pav",
+    "dabeli",
+    "bhel puri",
+    "pav bhaji",
+    "samosa",
+    "momo",
+    "fry",
+    "spring roll",
+    "sandwich",
+    "sprouts chaat",
+)
+
+
+def extract_excluded_terms(text: str) -> list[str]:
+    """Extract user-requested negative food constraints, e.g. 'avoid pizzas or burgers' -> ['pizzas', 'burgers']."""
+    found: list[str] = []
+    for pattern in EXCLUSION_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            clause = match.group(1)
+            for raw_piece in _EXCLUSION_SPLIT.split(clause):
+                raw = raw_piece.strip().lower()
+                if raw.startswith(("not ", "not a ")):
+                    continue
+                term = re.sub(r"^(?:a|an|the|any|some)\s+", "", raw)
+                term = re.sub(r"\s+(?:please|thanks|for\s+me|too)\s*$", "", term)
+                if not term or len(term) < 2 or len(term) > 32:
+                    continue
+                if term in _EXCLUSION_REJECT:
+                    continue
+                if any(marker in term for marker in _FULL_MEAL_REJECT_MARKERS):
+                    continue
+                if term not in found:
+                    found.append(term)
+    return found
+
+
+def wants_full_meal(text: str) -> bool:
+    """Detect meal-context phrasing like 'eaten as a whole lunch and not a snack'."""
+    return any(pattern.search(text or "") for pattern in FULL_MEAL_PATTERNS)
+
+
 def explicitly_requests_cart_replace(text: str) -> bool:
     """True only when the user clearly asks to clear/replace the cart or switch restaurants."""
     return any(pattern.search(text or "") for pattern in CART_REPLACE_PATTERNS)
