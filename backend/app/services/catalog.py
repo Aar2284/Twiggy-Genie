@@ -187,7 +187,14 @@ async def search_restaurants(
             filtered = [dish for dish in filtered if dish.spice_level >= min_spice_level]
         if veg:
             filtered = [dish for dish in filtered if dish.veg_type == "veg"]
-        if (max_price is not None or min_spice_level is not None or veg) and not filtered:
+        if max_eta_minutes is not None:
+            filtered = [dish for dish in filtered if dish.prep_minutes + travel <= max_eta_minutes]
+        if (
+            max_price is not None
+            or min_spice_level is not None
+            or veg
+            or max_eta_minutes is not None
+        ) and not filtered:
             continue
 
         score = 0

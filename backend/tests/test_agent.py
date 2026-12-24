@@ -220,6 +220,101 @@ async def test_explicit_cart_replace_allows_switching_restaurant(client: httpx.A
     assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
 
 
+async def test_eta_constraint_overrides_search_widening_and_filters_dishes(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "order something spicy under 450 that arrives in 15 mins",
+        [
+            [
+                (
+                    "tool",
+                    "search_restaurants",
+                    {
+                        "veg": True,
+                        "min_spice_level": 3,
+                        "max_price": 450,
+                        "max_eta_minutes": 30,
+                        "sort_by": "eta",
+                        "limit": 5,
+                    },
+                )
+            ],
+            [("text", "Nothing arrives within 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    call = next(
+        event["data"]
+        for event in turn["events"]
+        if event["event"] == "tool_call" and event["data"]["name"] == "search_restaurants"
+    )
+    assert call["arguments"]["max_eta_minutes"] == 15
+    searched = tool_result_for(turn, "search_restaurants")
+    assert searched["ok"] is True
+    assert searched["applied_filters"]["max_eta_minutes"] == 15
+    for card in searched["restaurants"]:
+        assert card["eta_minutes"] <= 15
+        for dish in card["matching_dishes"]:
+            assert dish["eta_minutes"] <= 15
+
+
+async def test_add_to_cart_eta_guard_blocks_slower_dish(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "order something spicy under 450 that arrives in 15 mins",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})],
+            [("text", "No dish matches within 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is False
+    assert added["error"]["code"] == "ETA_CONSTRAINT_EXCEEDED"
+    assert added["error"]["details"]["dish_id"] == "D0001"
+    assert added["error"]["details"]["requested_max_eta_minutes"] == 15
+    assert added["error"]["details"]["eta_minutes"] > 15
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert cart["item_count"] == 0
+
+
+async def test_preview_order_eta_guard_blocks_slower_cart(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "make my order arrive in 15 mins",
+        [
+            [("tool", "preview_order", {})],
+            [("text", "Your cart arrives in more than 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    preview_result = tool_result_for(turn, "preview_order")
+    assert preview_result["ok"] is False
+    assert preview_result["error"]["code"] == "ETA_CONSTRAINT_EXCEEDED"
+    assert preview_result["error"]["details"]["requested_max_eta_minutes"] == 15
+    assert event_data(turn, "preview") is None
+    assert turn["done"]["pending_action"] is None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D0001"]
+
+
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
     headers, _, _ = await new_eval_user(client)
     turn = await run_chat_turn(

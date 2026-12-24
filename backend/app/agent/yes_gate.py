@@ -56,6 +56,29 @@ ADDITIVE_PATTERNS = [
     re.compile(r"\b(add|extra|another|more)\b", re.I),
 ]
 
+ETA_PATTERNS = [
+    re.compile(
+        r"\b(?:arrives?|arriving|delivered?|delivery|eta|in|within|under|max(?:imum)?|less\s+than|by)\b"
+        r"[^.!?\d]{0,25}(\d{1,3})\s*(?:min(?:ute)?s?|mins?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(\d{1,3})\s*(?:min(?:ute)?s?|mins?)\b[^.!?]{0,20}\b(?:delivery|arrival|eta|or\s+less|max(?:imum)?)\b",
+        re.I,
+    ),
+]
+
+
+def extract_requested_max_eta_minutes(text: str) -> int | None:
+    """Extract an explicit arrival/ETA limit in minutes, e.g. 'arrives in 15 mins' -> 15."""
+    for pattern in ETA_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            value = int(match.group(1))
+            if value > 0:
+                return value
+    return None
+
 
 def explicitly_requests_cart_replace(text: str) -> bool:
     """True only when the user clearly asks to clear/replace the cart or switch restaurants."""

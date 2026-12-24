@@ -11,6 +11,7 @@ from app.agent.loop import (
 from app.agent.provider import ToolCallDelta
 from app.agent.yes_gate import (
     explicitly_requests_cart_replace,
+    extract_requested_max_eta_minutes,
     gate_decision,
     is_additive_request,
     is_explicit_yes,
@@ -100,6 +101,17 @@ def test_cart_replace_intent_guards():
     assert is_additive_request("also add a dessert")
     assert is_additive_request("get me something with this")
     assert not is_additive_request("order 10 paneer biryanis for the office")
+
+
+def test_extract_requested_max_eta_minutes():
+    assert extract_requested_max_eta_minutes("order something spicy under 450 that arrives in 15 mins") == 15
+    assert extract_requested_max_eta_minutes("something tangy under 300 that arrives in 30 minutes") == 30
+    assert extract_requested_max_eta_minutes("deliver within 20 min") == 20
+    assert extract_requested_max_eta_minutes("ETA 25 mins") == 25
+    assert extract_requested_max_eta_minutes("25 minute delivery please") == 25
+    assert extract_requested_max_eta_minutes("a dessert under 150") is None
+    assert extract_requested_max_eta_minutes("order 10 paneer biryanis for the office") is None
+    assert extract_requested_max_eta_minutes("spicy chinese food") is None
 
 
 def test_gate_decision_rules():

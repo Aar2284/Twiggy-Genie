@@ -151,6 +151,7 @@ async def test_catalog_search_eta_menu_and_sanitization(client: httpx.AsyncClien
             assert dish["is_compatible"] is True
             assert "peanut" not in dish["allergens"]
             assert dish["veg_type"] == "veg"
+            assert dish["eta_minutes"] <= 45
 
     closed = await client.get(
         "/api/restaurants", headers=headers, params={"open_now": False, "q": "Spice Junction 13"}
