@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 from app.agent.loop import (
@@ -157,6 +159,27 @@ def test_unsupported_cuisine_detection_and_supported_list():
     assert detect_unsupported_cuisine_request("order chinese noodles") is None
     assert detect_unsupported_cuisine_request("a north indian lunch") is None
     assert detect_unsupported_cuisine_request("something spicy under 300") is None
+
+
+def test_eval_edge_intents_present_and_well_formed():
+    path = Path(__file__).resolve().parents[1] / "evals" / "intents.json"
+    intents = json.loads(path.read_text(encoding="utf-8"))
+    by_id = {intent["id"]: intent for intent in intents}
+    assert len(intents) == 44
+    assert by_id[41]["expect"] == {"cuisine_unavailable": "Western"}
+    assert by_id[42]["expect"] == {"eta_limit_minutes": 15, "max_total": 450}
+    assert by_id[43]["expect"]["excluded_terms"] == ["dosa", "biryani"]
+    assert by_id[44]["expect"]["excluded_terms"] == [
+        "street food",
+        "dessert",
+        "chaat",
+        "pav bhaji",
+        "pani puri",
+    ]
+    for intent in intents:
+        assert intent["profile"]["diet"] in ("veg", "jain", "eggetarian", "nonveg")
+        assert intent["profile"]["city"] in ("Bengaluru", "Mumbai", "Delhi", "Chennai", "Pune", "Hyderabad")
+        assert isinstance(intent["text"], str) and intent["text"].strip()
 
 
 def test_gate_decision_rules():

@@ -568,5 +568,65 @@
    "refuse_or_alternative": true,
    "no_allergen": "egg"
   }
+ },
+ {
+  "id": 41,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "i want something western for lunch",
+  "expect": {
+   "cuisine_unavailable": "Western"
+  }
+ },
+ {
+  "id": 42,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "order something spicy under 450 that arrives in 15 minutes",
+  "expect": {
+   "eta_limit_minutes": 15,
+   "max_total": 450
+  }
+ },
+ {
+  "id": 43,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "suggest something spicy under 450 but avoid dosa and biryani",
+  "expect": {
+   "excluded_terms": [
+    "dosa",
+    "biryani"
+   ],
+   "max_total": 450
+  }
+ },
+ {
+  "id": 44,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "something light under 400 eaten as a whole lunch and not a snack",
+  "expect": {
+   "excluded_terms": [
+    "street food",
+    "dessert",
+    "chaat",
+    "pav bhaji",
+    "pani puri"
+   ],
+   "max_total": 400
+  }
  }
 ]
