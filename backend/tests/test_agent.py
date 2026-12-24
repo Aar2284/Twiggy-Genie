@@ -167,7 +167,7 @@ async def test_additive_refinement_blocks_cart_replace_and_keeps_items(
     turn = await run_chat_turn(
         client,
         headers,
-        "i want something western too with this spicy",
+        "i want something chinese too with this spicy",
         [
             [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add", "replace_cart": True})],
             [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add"})],
@@ -393,6 +393,59 @@ async def test_full_meal_intent_excludes_snacks_and_blocks_snack_add(
     assert "pav bhaji" in added["error"]["details"]["excluded_terms"]
     cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
     assert cart["item_count"] == 0
+
+
+async def test_unknown_cuisine_blocks_search_substitution_and_cart_replace(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "i want something western too with this spicy",
+        [
+            [("tool", "search_restaurants", {"cuisine": "Western", "limit": 5})],
+            [("tool", "search_restaurants", {"cuisine": "Chinese", "limit": 5})],
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("text", "Western cuisine isn't available. Want Chinese, Healthy, or Street Food instead?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    search_results = [
+        event["data"]["result"]
+        for event in turn["events"]
+        if event["event"] == "tool_result" and event["data"]["name"] == "search_restaurants"
+    ]
+    assert len(search_results) == 2
+    for result in search_results:
+        assert result["ok"] is False
+        assert result["error"]["code"] == "CUISINE_NOT_AVAILABLE"
+        assert result["error"]["details"]["requested_cuisine"] == "Western"
+        assert result["error"]["details"]["supported_cuisines"] == [
+            "Biryani",
+            "Chinese",
+            "Desserts",
+            "Healthy",
+            "North Indian",
+            "Seafood",
+            "South Indian",
+            "Street Food",
+        ]
+        assert "Chinese" in result["error"]["details"]["closest_alternatives"]
+        assert "Street Food" in result["error"]["details"]["closest_alternatives"]
+
+    add_result = tool_result_for(turn, "add_to_cart")
+    assert add_result["ok"] is False
+    assert add_result["error"]["code"] == "CUISINE_NOT_AVAILABLE"
+    assert event_data(turn, "preview") is None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D0001"]
+    assert cart["item_count"] == 1
 
 
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):

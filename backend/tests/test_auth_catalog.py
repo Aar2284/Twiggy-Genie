@@ -129,6 +129,30 @@ async def test_expired_jwt_is_rejected(client: httpx.AsyncClient):
     assert response.headers.get("www-authenticate") == "Bearer"
 
 
+async def test_unknown_cuisine_returns_unavailable_with_alternatives(client: httpx.AsyncClient):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    response = await client.get("/api/restaurants", headers=headers, params={"cuisine": "Western"})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "CUISINE_NOT_AVAILABLE"
+    assert error["details"]["requested_cuisine"] == "Western"
+    assert error["details"]["supported_cuisines"] == [
+        "Biryani",
+        "Chinese",
+        "Desserts",
+        "Healthy",
+        "North Indian",
+        "Seafood",
+        "South Indian",
+        "Street Food",
+    ]
+    assert "Chinese" in error["details"]["closest_alternatives"]
+
+    ok = await client.get("/api/restaurants", headers=headers, params={"cuisine": "Chinese", "limit": 5})
+    assert ok.status_code == 200
+    assert ok.json()["total"] >= 1
+
+
 async def test_catalog_search_and_menu_exclusion_filter(client: httpx.AsyncClient):
     headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
     response = await client.get(

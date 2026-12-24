@@ -319,6 +319,7 @@ async def stream_chat_turn(
     if wants_full_meal(user_message):
         raw_exclusions = [*raw_exclusions, *FULL_MEAL_EXCLUSION_TERMS]
     message_exclusions = catalog_service.normalize_exclusion_terms(raw_exclusions)
+    unsupported_cuisine = catalog_service.detect_unsupported_cuisine_request(user_message)
     session_uuid = uuid.UUID(str(session_id))
     assistant_uuid = uuid.UUID(str(assistant_message_id))
     _ = uuid.UUID(str(user_message_id))
@@ -519,7 +520,26 @@ async def stream_chat_turn(
                         else:
                             blocked_error: dict[str, Any] | None = None
                             if (
-                                name == "add_to_cart"
+                                unsupported_cuisine is not None
+                                and name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order")
+                                and not (name == "add_to_cart" and args.get("mode") == "remove")
+                            ):
+                                supported = ", ".join(unsupported_cuisine["supported_cuisines"])
+                                alternatives = ", ".join(unsupported_cuisine["closest_alternatives"])
+                                blocked_error = {
+                                    "code": "CUISINE_NOT_AVAILABLE",
+                                    "message": (
+                                        f"{unsupported_cuisine['requested_cuisine']} cuisine is not available in "
+                                        "Twiggy's catalog. Do not guess or silently substitute another cuisine and "
+                                        "do not replace the cart. Tell the user it is unavailable, mention supported "
+                                        f"cuisines ({supported}), propose closest alternatives ({alternatives}), and "
+                                        "ask whether they want to explore one before searching or adding anything."
+                                    ),
+                                    "details": unsupported_cuisine,
+                                }
+                            if (
+                                blocked_error is None
+                                and name == "add_to_cart"
                                 and bool(args.get("replace_cart"))
                                 and not explicitly_requests_cart_replace(user_message)
                             ):

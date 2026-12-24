@@ -21,7 +21,12 @@ from app.agent.yes_gate import (
 )
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
-from app.services.catalog import _query_terms, haversine_km, travel_minutes
+from app.services.catalog import (
+    _query_terms,
+    detect_unsupported_cuisine_request,
+    haversine_km,
+    travel_minutes,
+)
 from app.services.orders import derive_status
 
 
@@ -128,6 +133,30 @@ def test_excluded_terms_and_full_meal_intent():
     assert wants_full_meal("suggest a main course")
     assert not wants_full_meal("order a snack")
     assert not wants_full_meal("something nice")
+
+
+def test_unsupported_cuisine_detection_and_supported_list():
+    western = detect_unsupported_cuisine_request("i want something western too with this spicy")
+    assert western is not None
+    assert western["requested_cuisine"] == "Western"
+    assert western["supported_cuisines"] == [
+        "Biryani",
+        "Chinese",
+        "Desserts",
+        "Healthy",
+        "North Indian",
+        "Seafood",
+        "South Indian",
+        "Street Food",
+    ]
+    assert western["closest_alternatives"] == ["Chinese", "Healthy", "Street Food"]
+
+    italian = detect_unsupported_cuisine_request("craving italian food")
+    assert italian is not None and italian["requested_cuisine"] == "Italian"
+
+    assert detect_unsupported_cuisine_request("order chinese noodles") is None
+    assert detect_unsupported_cuisine_request("a north indian lunch") is None
+    assert detect_unsupported_cuisine_request("something spicy under 300") is None
 
 
 def test_gate_decision_rules():
