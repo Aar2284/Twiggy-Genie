@@ -10,6 +10,7 @@ from app.agent.loop import (
     _finalize_tool_calls,
     _tool_schemas,
 )
+from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ToolCallDelta
 from app.agent.yes_gate import (
     explicitly_requests_cart_replace,
@@ -180,6 +181,33 @@ def test_eval_edge_intents_present_and_well_formed():
         assert intent["profile"]["diet"] in ("veg", "jain", "eggetarian", "nonveg")
         assert intent["profile"]["city"] in ("Bengaluru", "Mumbai", "Delhi", "Chennai", "Pune", "Hyderabad")
         assert isinstance(intent["text"], str) and intent["text"].strip()
+
+
+def test_prompts_frame_alternatives_and_pending_cart_replace():
+    user = SimpleNamespace(
+        diet="veg",
+        allergens=[],
+        city="Bengaluru",
+        budget=500,
+        address="1 Test Street",
+    )
+    prompt = build_system_prompt(user)
+    assert "Western isn't available" in prompt
+    assert "as an alternative" in prompt.lower()
+
+    pending = pending_state_prompt(
+        {
+            "type": "cart_replace_confirmation",
+            "dish_id": "D1005",
+            "quantity": 1,
+            "current_restaurant_id": "R001",
+            "current_restaurant_name": "Chaat Hub 1",
+        }
+    )
+    assert "dish_id=D1005" in pending
+    assert "replace_cart=true" in pending
+    assert "unavailable" in pending.lower()
+    assert "alternative" in pending.lower()
 
 
 def test_gate_decision_rules():

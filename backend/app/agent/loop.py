@@ -349,6 +349,14 @@ async def stream_chat_turn(
             pending_action = chat_session.pending_action
             if (
                 pending_action
+                and pending_action.get("type") == "cart_replace_confirmation"
+                and not is_explicit_yes(user_message)
+            ):
+                pending_action = None
+                chat_session.pending_action = None
+                await session.commit()
+            if (
+                pending_action
                 and pending_action.get("type") == "preview_confirmation"
                 and not is_explicit_yes(user_message)
                 and is_modification_or_negative(user_message)
@@ -484,7 +492,8 @@ async def stream_chat_turn(
                     )
                     yield sse_event("clarification", {"question": question, "options": options})
                     clarification_question = question
-                    pending_action = {"type": "clarification"}
+                    if not (pending_action and pending_action.get("type") == "cart_replace_confirmation"):
+                        pending_action = {"type": "clarification"}
                     ended_with = "clarification"
                     stop_turn = True
                     break
@@ -519,6 +528,15 @@ async def stream_chat_turn(
                             }
                         else:
                             blocked_error: dict[str, Any] | None = None
+                            confirmed_cart_replace = bool(
+                                pending_for_gate
+                                and pending_for_gate.get("type") == "cart_replace_confirmation"
+                                and is_explicit_yes(user_message)
+                                and name == "add_to_cart"
+                                and bool(args.get("replace_cart"))
+                                and args.get("mode") != "remove"
+                                and str(args.get("dish_id") or "") == str(pending_for_gate.get("dish_id") or "")
+                            )
                             if (
                                 unsupported_cuisine is not None
                                 and name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order")
@@ -532,8 +550,10 @@ async def stream_chat_turn(
                                         f"{unsupported_cuisine['requested_cuisine']} cuisine is not available in "
                                         "Twiggy's catalog. Do not guess or silently substitute another cuisine and "
                                         "do not replace the cart. Tell the user it is unavailable, mention supported "
-                                        f"cuisines ({supported}), propose closest alternatives ({alternatives}), and "
-                                        "ask whether they want to explore one before searching or adding anything."
+                                        f"cuisines ({supported}), propose closest alternatives ({alternatives}) "
+                                        "explicitly framed as alternatives (e.g. 'Western isn't available; as an "
+                                        "alternative, ...'), and ask whether they want to explore one before searching "
+                                        "or adding anything."
                                     ),
                                     "details": unsupported_cuisine,
                                 }
@@ -542,9 +562,19 @@ async def stream_chat_turn(
                                 and name == "add_to_cart"
                                 and bool(args.get("replace_cart"))
                                 and not explicitly_requests_cart_replace(user_message)
+                                and not confirmed_cart_replace
                             ):
                                 cart_summary = await _current_cart_summary(user_uuid)
                                 if cart_summary["item_count"] > 0:
+                                    pending_action = {
+                                        "type": "cart_replace_confirmation",
+                                        "dish_id": str(args.get("dish_id") or ""),
+                                        "quantity": args.get("quantity", 1),
+                                        "mode": str(args.get("mode") or "add"),
+                                        "cart_item_count": cart_summary["item_count"],
+                                        "current_restaurant_id": cart_summary["restaurant_id"],
+                                        "current_restaurant_name": cart_summary["restaurant_name"],
+                                    }
                                     blocked_error = {
                                         "code": "CART_REPLACE_REQUIRES_CONFIRMATION",
                                         "message": (
@@ -552,7 +582,10 @@ async def stream_chat_turn(
                                             "asks to clear/replace the cart or switch restaurants. For additive "
                                             "requests, call add_to_cart with replace_cart=false and mode='add' to keep "
                                             "the existing items. If the dish is from another restaurant, explain that "
-                                            "the cart holds one restaurant at a time and ask before replacing."
+                                            "the cart holds one restaurant at a time and ask before replacing. If the "
+                                            "original request was for an unavailable cuisine and you are offering this "
+                                            "dish as an alternative, explicitly say that cuisine is unavailable and label "
+                                            "the dish as an alternative before asking to clear/switch."
                                         ),
                                         "details": {
                                             **cart_summary,
@@ -660,6 +693,16 @@ async def stream_chat_turn(
                     duration_ms = int((time.monotonic() - tool_started) * 1000)
 
                 ok = bool(result.get("ok"))
+                if (
+                    ok
+                    and pending_action
+                    and pending_action.get("type") == "cart_replace_confirmation"
+                    and name == "add_to_cart"
+                    and args.get("mode") != "remove"
+                    and str(args.get("dish_id") or "") == str(pending_action.get("dish_id") or "")
+                ):
+                    pending_action = None
+                    pending_for_gate = None
                 yield sse_event(
                     "tool_result",
                     {

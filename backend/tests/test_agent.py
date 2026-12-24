@@ -395,6 +395,53 @@ async def test_full_meal_intent_excludes_snacks_and_blocks_snack_add(
     assert cart["item_count"] == 0
 
 
+async def test_pending_cart_replace_confirmation_accepts_bare_yes(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "something else too with this spicy",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("text", "Your cart has items. Would you like me to clear it and switch restaurants?")],
+        ],
+        None,
+        monkeypatch,
+    )
+    blocked = tool_result_for(turn1, "add_to_cart")
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "CART_REPLACE_REQUIRES_CONFIRMATION"
+    pending = turn1["done"]["pending_action"]
+    assert pending["type"] == "cart_replace_confirmation"
+    assert pending["dish_id"] == "D1005"
+    session_id = turn1["meta"]["session_id"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "preview_order", {})],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    added2 = tool_result_for(turn2, "add_to_cart")
+    assert added2["ok"] is True
+    preview = event_data(turn2, "preview")
+    assert [item["dish_id"] for item in preview["items"]] == ["D1005"]
+    assert preview["total"] == 228.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
+    assert turn2["done"]["pending_action"]["type"] == "preview_confirmation"
+
+
 async def test_unknown_cuisine_blocks_search_substitution_and_cart_replace(
     client: httpx.AsyncClient, monkeypatch
 ):
