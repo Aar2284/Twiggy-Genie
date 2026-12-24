@@ -9,7 +9,13 @@ from app.agent.loop import (
     _tool_schemas,
 )
 from app.agent.provider import ToolCallDelta
-from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
+from app.agent.yes_gate import (
+    explicitly_requests_cart_replace,
+    gate_decision,
+    is_additive_request,
+    is_explicit_yes,
+    is_modification_or_negative,
+)
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
 from app.services.catalog import _query_terms, haversine_km, travel_minutes
@@ -78,6 +84,22 @@ def test_modification_or_negative_detection():
     assert is_modification_or_negative("swap the paneer")
     assert is_modification_or_negative("no thanks")
     assert not is_modification_or_negative("currently what is in my cart?")
+
+
+def test_cart_replace_intent_guards():
+    assert explicitly_requests_cart_replace("clear my cart and order from Dosa House 41")
+    assert explicitly_requests_cart_replace("replace my cart with paneer butter masala")
+    assert explicitly_requests_cart_replace("start over with a new order")
+    assert explicitly_requests_cart_replace("switch restaurant to Royal Point 3")
+
+    assert not explicitly_requests_cart_replace("i want something western too with this spicy")
+    assert not explicitly_requests_cart_replace("replace the paneer with something less spicy")
+    assert not explicitly_requests_cart_replace("also add a dessert")
+
+    assert is_additive_request("i want something western too with this spicy")
+    assert is_additive_request("also add a dessert")
+    assert is_additive_request("get me something with this")
+    assert not is_additive_request("order 10 paneer biryanis for the office")
 
 
 def test_gate_decision_rules():

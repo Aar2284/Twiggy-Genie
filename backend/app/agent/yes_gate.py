@@ -42,6 +42,31 @@ ALLOWED_FILLERS = {
 }
 
 
+CART_REPLACE_PATTERNS = [
+    re.compile(r"\b(replace|clear|empty|wipe|reset|delete|remove)\b[^.!?]*\bcart\b", re.I),
+    re.compile(r"\b(start\s+(over|fresh|a\s+new\s+(?:cart|order))|new\s+(?:cart|order))\b", re.I),
+    re.compile(r"\b(switch|change|move)\b[^.!?]*\b(?:restaurant|place)\b", re.I),
+    re.compile(r"\b(remove|delete|drop)\b[^.!?]*\b(?:everything|all\s+(?:items|dishes))\b", re.I),
+]
+
+ADDITIVE_PATTERNS = [
+    re.compile(r"\btoo\b", re.I),
+    re.compile(r"\b(also|as\s+well|along\s+with|plus|in\s+addition)\b", re.I),
+    re.compile(r"\bwith\s+(?:this|that|it|them)\b", re.I),
+    re.compile(r"\b(add|extra|another|more)\b", re.I),
+]
+
+
+def explicitly_requests_cart_replace(text: str) -> bool:
+    """True only when the user clearly asks to clear/replace the cart or switch restaurants."""
+    return any(pattern.search(text or "") for pattern in CART_REPLACE_PATTERNS)
+
+
+def is_additive_request(text: str) -> bool:
+    """True when the user is refining/extending the existing cart rather than replacing it."""
+    return any(pattern.search(text or "") for pattern in ADDITIVE_PATTERNS)
+
+
 @dataclass
 class GateDecision:
     allow: bool

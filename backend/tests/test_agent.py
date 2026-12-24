@@ -157,6 +157,69 @@ async def test_explicit_yes_blocks_duplicate_cart_edit_and_places(client: httpx.
     assert turn2["done"]["pending_action"] is None
 
 
+async def test_additive_refinement_blocks_cart_replace_and_keeps_items(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "i want something western too with this spicy",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add"})],
+            [("tool", "preview_order", {})],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    add_results = [
+        event["data"]["result"]
+        for event in turn["events"]
+        if event["event"] == "tool_result" and event["data"]["name"] == "add_to_cart"
+    ]
+    assert len(add_results) == 2
+    assert add_results[0]["ok"] is False
+    assert add_results[0]["error"]["code"] == "CART_REPLACE_REQUIRES_CONFIRMATION"
+    assert add_results[0]["error"]["details"]["additive_intent"] is True
+    assert add_results[1]["ok"] is True
+
+    preview = event_data(turn, "preview")
+    assert {item["dish_id"] for item in preview["items"]} == {"D0001", "D0003"}
+    assert preview["total"] == 686.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert {item["dish_id"] for item in cart["items"]} == {"D0001", "D0003"}
+
+
+async def test_explicit_cart_replace_allows_switching_restaurant(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "clear my cart and order Paneer Butter Masala from Dosa House 41",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "preview_order", {})],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is True
+    preview = event_data(turn, "preview")
+    assert [item["dish_id"] for item in preview["items"]] == ["D1005"]
+    assert preview["total"] == 228.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
+
+
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
     headers, _, _ = await new_eval_user(client)
     turn = await run_chat_turn(

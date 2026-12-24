@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ChatProvider, get_provider
-from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
+from app.agent.yes_gate import (
+    explicitly_requests_cart_replace,
+    gate_decision,
+    is_additive_request,
+    is_explicit_yes,
+    is_modification_or_negative,
+)
 from app.config import settings
 from app.db import AsyncSessionLocal
 from app.mcp.tools import TOOL_DESCRIPTIONS, execute_tool
@@ -114,6 +120,19 @@ async def _fetch_cart_out(user_id: uuid.UUID) -> dict[str, Any] | None:
             return None
         cart = await cart_service.get_cart(session, user)
         return cart.model_dump(mode="json")
+
+
+async def _current_cart_summary(user_id: uuid.UUID) -> dict[str, Any]:
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, user_id)
+        if user is None:
+            return {"item_count": 0, "restaurant_id": None, "restaurant_name": None}
+        cart = await cart_service.get_cart(session, user)
+        return {
+            "item_count": cart.item_count,
+            "restaurant_id": cart.restaurant.id if cart.restaurant else None,
+            "restaurant_name": cart.restaurant.name if cart.restaurant else None,
+        }
 
 
 def _accumulate_tool_call_deltas(
@@ -430,6 +449,33 @@ async def stream_chat_turn(
                                     },
                                 },
                             }
+                        elif (
+                            name == "add_to_cart"
+                            and bool(args.get("replace_cart"))
+                            and not explicitly_requests_cart_replace(user_message)
+                        ):
+                            cart_summary = await _current_cart_summary(user_uuid)
+                            if cart_summary["item_count"] > 0:
+                                result = {
+                                    "ok": False,
+                                    "error": {
+                                        "code": "CART_REPLACE_REQUIRES_CONFIRMATION",
+                                        "message": (
+                                            "Your cart already has items. Do not replace it unless the user explicitly "
+                                            "asks to clear/replace the cart or switch restaurants. For additive "
+                                            "requests, call add_to_cart with replace_cart=false and mode='add' to keep "
+                                            "the existing items. If the dish is from another restaurant, explain that "
+                                            "the cart holds one restaurant at a time and ask before replacing."
+                                        ),
+                                        "details": {
+                                            **cart_summary,
+                                            "additive_intent": is_additive_request(user_message),
+                                            "requires_explicit_confirmation": True,
+                                        },
+                                    },
+                                }
+                            else:
+                                result = await _execute_agent_tool(user_uuid, name, args)
                         elif name in ("search_restaurants", "get_menu"):
                             if discovery_calls >= MAX_DISCOVERY_CALLS:
                                 result = {
