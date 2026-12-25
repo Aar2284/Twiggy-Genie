@@ -14,7 +14,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ChatProvider, get_provider
+<<<<<<< Updated upstream
 from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
+=======
+from app.agent.yes_gate import (
+    FULL_MEAL_EXCLUSION_TERMS,
+    assistant_asks_cart_replace,
+    explicitly_requests_cart_replace,
+    extract_excluded_terms,
+    extract_requested_max_eta_minutes,
+    gate_decision,
+    is_additive_request,
+    is_explicit_yes,
+    is_modification_or_negative,
+    wants_full_meal,
+)
+>>>>>>> Stashed changes
 from app.config import settings
 from app.db import AsyncSessionLocal
 from app.mcp.tools import TOOL_DESCRIPTIONS, execute_tool
@@ -280,7 +295,7 @@ async def stream_chat_turn(
                 pending_action
                 and pending_action.get("type") == "preview_confirmation"
                 and not is_explicit_yes(user_message)
-                and is_modification_or_negative(user_message)
+                and (is_modification_or_negative(user_message) or is_additive_request(user_message))
             ):
                 pending_action = None
                 chat_session.pending_action = None
@@ -430,6 +445,7 @@ async def stream_chat_turn(
                                     },
                                 },
                             }
+<<<<<<< Updated upstream
                         elif name in ("search_restaurants", "get_menu"):
                             if discovery_calls >= MAX_DISCOVERY_CALLS:
                                 result = {
@@ -442,6 +458,46 @@ async def stream_chat_turn(
                                         ),
                                         "details": {"discovery_calls": discovery_calls},
                                     },
+=======
+                        else:
+                            blocked_error: dict[str, Any] | None = None
+                            pending_dish_id = str(
+                                (pending_for_gate or {}).get("dish_id") or ""
+                                if isinstance(pending_for_gate, dict)
+                                else ""
+                            )
+                            confirmed_cart_replace = bool(
+                                pending_for_gate
+                                and pending_for_gate.get("type") == "cart_replace_confirmation"
+                                and is_explicit_yes(user_message)
+                                and name == "add_to_cart"
+                                and bool(args.get("replace_cart"))
+                                and args.get("mode") != "remove"
+                                and (
+                                    not pending_dish_id
+                                    or str(args.get("dish_id") or "") == pending_dish_id
+                                )
+                            )
+                            if (
+                                unsupported_cuisine is not None
+                                and name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order")
+                                and not (name == "add_to_cart" and args.get("mode") == "remove")
+                            ):
+                                supported = ", ".join(unsupported_cuisine["supported_cuisines"])
+                                alternatives = ", ".join(unsupported_cuisine["closest_alternatives"])
+                                blocked_error = {
+                                    "code": "CUISINE_NOT_AVAILABLE",
+                                    "message": (
+                                        f"{unsupported_cuisine['requested_cuisine']} cuisine is not available in "
+                                        "Twiggy's catalog. Do not guess or silently substitute another cuisine and "
+                                        "do not replace the cart. Tell the user it is unavailable, mention supported "
+                                        f"cuisines ({supported}), propose closest alternatives ({alternatives}) "
+                                        "explicitly framed as alternatives (e.g. 'Western isn't available; as an "
+                                        "alternative, ...'), and ask whether they want to explore one before searching "
+                                        "or adding anything."
+                                    ),
+                                    "details": unsupported_cuisine,
+>>>>>>> Stashed changes
                                 }
                             else:
                                 discovery_calls += 1
@@ -451,6 +507,22 @@ async def stream_chat_turn(
                     duration_ms = int((time.monotonic() - tool_started) * 1000)
 
                 ok = bool(result.get("ok"))
+<<<<<<< Updated upstream
+=======
+                if (
+                    ok
+                    and pending_action
+                    and pending_action.get("type") == "cart_replace_confirmation"
+                    and name == "add_to_cart"
+                    and args.get("mode") != "remove"
+                    and (
+                        not str(pending_action.get("dish_id") or "")
+                        or str(args.get("dish_id") or "") == str(pending_action.get("dish_id") or "")
+                    )
+                ):
+                    pending_action = None
+                    pending_for_gate = None
+>>>>>>> Stashed changes
                 yield sse_event(
                     "tool_result",
                     {
@@ -513,6 +585,28 @@ async def stream_chat_turn(
                 fallback = FALLBACK_TEXT
             assistant_text = fallback
             yield sse_event("token", {"delta": fallback})
+        if (
+            not order_placed
+            and ended_with in (None, "clarification")
+            and assistant_asks_cart_replace(assistant_text)
+            and not (
+                pending_action
+                and pending_action.get("type") == "cart_replace_confirmation"
+                and pending_action.get("dish_id")
+            )
+        ):
+            cart_summary = await _current_cart_summary(user_uuid)
+            if cart_summary["item_count"] > 0:
+                pending_action = {
+                    "type": "cart_replace_confirmation",
+                    "dish_id": None,
+                    "quantity": None,
+                    "mode": "add",
+                    "cart_item_count": cart_summary["item_count"],
+                    "current_restaurant_id": cart_summary["restaurant_id"],
+                    "current_restaurant_name": cart_summary["restaurant_name"],
+                    "source": "assistant_question",
+                }
     except asyncio.CancelledError:
         return
     except ApiError as exc:

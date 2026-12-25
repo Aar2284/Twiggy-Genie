@@ -42,6 +42,189 @@ ALLOWED_FILLERS = {
 }
 
 
+<<<<<<< Updated upstream
+=======
+CART_REPLACE_PATTERNS = [
+    re.compile(r"\b(replace|clear|empty|wipe|reset|delete|remove)\b[^.!?]*\bcart\b", re.I),
+    re.compile(r"\b(start\s+(over|fresh|a\s+new\s+(?:cart|order))|new\s+(?:cart|order))\b", re.I),
+    re.compile(r"\b(switch|change|move)\b[^.!?]*\b(?:restaurant|place)\b", re.I),
+    re.compile(r"\b(remove|delete|drop)\b[^.!?]*\b(?:everything|all\s+(?:items|dishes))\b", re.I),
+]
+
+ADDITIVE_PATTERNS = [
+    re.compile(r"\btoo\b", re.I),
+    re.compile(r"\b(also|as\s+well|along\s+with|plus|in\s+addition)\b", re.I),
+    re.compile(r"\bwith\s+(?:this|that|it|them)\b", re.I),
+    re.compile(r"\b(add|extra|another|more)\b", re.I),
+]
+
+ETA_PATTERNS = [
+    re.compile(
+        r"\b(?:arrives?|arriving|delivered?|delivery|eta|in|within|under|max(?:imum)?|less\s+than|by)\b"
+        r"[^.!?\d]{0,25}(\d{1,3})\s*(?:min(?:ute)?s?|mins?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(\d{1,3})\s*(?:min(?:ute)?s?|mins?)\b[^.!?]{0,20}\b(?:delivery|arrival|eta|or\s+less|max(?:imum)?)\b",
+        re.I,
+    ),
+]
+
+
+def extract_requested_max_eta_minutes(text: str) -> int | None:
+    """Extract an explicit arrival/ETA limit in minutes, e.g. 'arrives in 15 mins' -> 15."""
+    for pattern in ETA_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            value = int(match.group(1))
+            if value > 0:
+                return value
+    return None
+
+
+EXCLUSION_PATTERNS = [
+    re.compile(
+        r"\b(?:avoid|avoiding|excluding|exclude|skip|skipping|without|except)\s+([^.;!?]+)",
+        re.I,
+    ),
+    re.compile(r"\bno\s+([^.;!?]+)", re.I),
+    re.compile(
+        r"\b(?:don'?t|do\s+not)\s+(?:want|include|order|suggest|recommend|add|give\s+me)\s+([^.;!?]+)",
+        re.I,
+    ),
+    re.compile(
+        r"\bnot\s+(?:interested\s+in|want(?:ing)?|in\s+the\s+mood\s+for|a\s+fan\s+of)\s+([^.;!?]+)",
+        re.I,
+    ),
+]
+
+_EXCLUSION_SPLIT = re.compile(r"\s*(?:,|/|\bor\b|\band\b)\s*", re.I)
+
+_EXCLUSION_REJECT = {
+    "a", "an", "the", "any", "some", "something", "anything", "food", "items", "item",
+    "dishes", "dish", "meal", "meals", "lunch", "dinner", "snack", "snacks", "eaten",
+    "whole", "proper", "full", "complete", "main", "course", "please", "thanks", "i",
+    "me", "we", "us", "my", "your", "this", "that", "it", "them", "too", "spicy",
+    "light", "vegetarian", "vegan", "jain", "nonveg", "non-veg",
+}
+
+_FULL_MEAL_REJECT_MARKERS = (
+    "i am",
+    "i'm",
+    "vegetarian",
+    "vegan",
+    "jain",
+    "allergic",
+    "under ",
+    "arrives",
+    "arriving",
+    "minutes",
+    "mins",
+    "delivery",
+    "budget",
+    "rupees",
+    "eaten as",
+    "as a whole",
+    "not a snack",
+    "not snack",
+    "lunch",
+    "dinner",
+)
+
+FULL_MEAL_PATTERNS = [
+    re.compile(r"\b(?:whole|proper|full|complete|substantial)\s+(?:lunch|dinner|meal)\b", re.I),
+    re.compile(r"\b(?:not|isn'?t|rather\s+than|instead\s+of)\s+(?:a\s+)?snack\b", re.I),
+    re.compile(r"\bmain\s+course\b", re.I),
+    re.compile(r"\beat(?:en)?\s+as\s+(?:a\s+)?(?:lunch|dinner|meal)\b", re.I),
+]
+
+FULL_MEAL_EXCLUSION_TERMS = (
+    "street food",
+    "dessert",
+    "chaat",
+    "pani puri",
+    "vada pav",
+    "dabeli",
+    "bhel puri",
+    "pav bhaji",
+    "samosa",
+    "momo",
+    "fry",
+    "spring roll",
+    "sandwich",
+    "sprouts chaat",
+)
+
+
+def extract_excluded_terms(text: str) -> list[str]:
+    """Extract user-requested negative food constraints, e.g. 'avoid pizzas or burgers' -> ['pizzas', 'burgers']."""
+    found: list[str] = []
+    for pattern in EXCLUSION_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            clause = match.group(1)
+            for raw_piece in _EXCLUSION_SPLIT.split(clause):
+                raw = raw_piece.strip().lower()
+                if raw.startswith(("not ", "not a ")):
+                    continue
+                term = re.sub(r"^(?:a|an|the|any|some)\s+", "", raw)
+                term = re.sub(r"\s+(?:please|thanks|for\s+me|too)\s*$", "", term)
+                if not term or len(term) < 2 or len(term) > 32:
+                    continue
+                if term in _EXCLUSION_REJECT:
+                    continue
+                if any(marker in term for marker in _FULL_MEAL_REJECT_MARKERS):
+                    continue
+                if term not in found:
+                    found.append(term)
+    return found
+
+
+def wants_full_meal(text: str) -> bool:
+    """Detect meal-context phrasing like 'eaten as a whole lunch and not a snack'."""
+    return any(pattern.search(text or "") for pattern in FULL_MEAL_PATTERNS)
+
+
+def explicitly_requests_cart_replace(text: str) -> bool:
+    """True only when the user clearly asks to clear/replace the cart or switch restaurants."""
+    return any(pattern.search(text or "") for pattern in CART_REPLACE_PATTERNS)
+
+
+def assistant_asks_cart_replace(text: str) -> bool:
+    """True when the assistant asked a question about clearing the cart or switching restaurants."""
+    lowered = re.sub(r"\s+", " ", (text or "").lower())
+    if "?" not in lowered:
+        return False
+    if not any(
+        hint in lowered
+        for hint in (
+            "would you like",
+            "do you want",
+            "shall i",
+            "should i",
+            "can i",
+            "want me to",
+            "is it ok",
+            "is it okay",
+            "okay to",
+            "ok to",
+        )
+    ):
+        return False
+    action_patterns = (
+        re.compile(r"\b(?:clear|empty|replace|reset|wipe)\b[^?]{0,120}\bcart\b", re.I),
+        re.compile(r"\b(?:clear|empty|replace|reset|wipe)\b[^?]{0,120}\bitems?\b", re.I),
+        re.compile(r"\bswitch\b[^?]{0,140}\brestaurants?\b", re.I),
+        re.compile(r"\bclear\b[^?]{0,120}\bswitch\b", re.I),
+    )
+    return any(pattern.search(lowered) for pattern in action_patterns)
+
+
+def is_additive_request(text: str) -> bool:
+    """True when the user is refining/extending the existing cart rather than replacing it."""
+    return any(pattern.search(text or "") for pattern in ADDITIVE_PATTERNS)
+
+
+>>>>>>> Stashed changes
 @dataclass
 class GateDecision:
     allow: bool

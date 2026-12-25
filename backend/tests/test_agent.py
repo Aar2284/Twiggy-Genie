@@ -157,6 +157,414 @@ async def test_explicit_yes_blocks_duplicate_cart_edit_and_places(client: httpx.
     assert turn2["done"]["pending_action"] is None
 
 
+<<<<<<< Updated upstream
+=======
+async def test_additive_refinement_blocks_cart_replace_and_keeps_items(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "i want something chinese too with this spicy",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add"})],
+            [("tool", "preview_order", {})],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    add_results = [
+        event["data"]["result"]
+        for event in turn["events"]
+        if event["event"] == "tool_result" and event["data"]["name"] == "add_to_cart"
+    ]
+    assert len(add_results) == 2
+    assert add_results[0]["ok"] is False
+    assert add_results[0]["error"]["code"] == "CART_REPLACE_REQUIRES_CONFIRMATION"
+    assert add_results[0]["error"]["details"]["additive_intent"] is True
+    assert add_results[1]["ok"] is True
+
+    preview = event_data(turn, "preview")
+    assert {item["dish_id"] for item in preview["items"]} == {"D0001", "D0003"}
+    assert preview["total"] == 686.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert {item["dish_id"] for item in cart["items"]} == {"D0001", "D0003"}
+
+
+async def test_explicit_cart_replace_allows_switching_restaurant(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "clear my cart and order Paneer Butter Masala from Dosa House 41",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "preview_order", {})],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is True
+    preview = event_data(turn, "preview")
+    assert [item["dish_id"] for item in preview["items"]] == ["D1005"]
+    assert preview["total"] == 228.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
+
+
+async def test_eta_constraint_overrides_search_widening_and_filters_dishes(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "order something spicy under 450 that arrives in 15 mins",
+        [
+            [
+                (
+                    "tool",
+                    "search_restaurants",
+                    {
+                        "veg": True,
+                        "min_spice_level": 3,
+                        "max_price": 450,
+                        "max_eta_minutes": 30,
+                        "sort_by": "eta",
+                        "limit": 5,
+                    },
+                )
+            ],
+            [("text", "Nothing arrives within 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    call = next(
+        event["data"]
+        for event in turn["events"]
+        if event["event"] == "tool_call" and event["data"]["name"] == "search_restaurants"
+    )
+    assert call["arguments"]["max_eta_minutes"] == 15
+    searched = tool_result_for(turn, "search_restaurants")
+    assert searched["ok"] is True
+    assert searched["applied_filters"]["max_eta_minutes"] == 15
+    for card in searched["restaurants"]:
+        assert card["eta_minutes"] <= 15
+        for dish in card["matching_dishes"]:
+            assert dish["eta_minutes"] <= 15
+
+
+async def test_add_to_cart_eta_guard_blocks_slower_dish(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "order something spicy under 450 that arrives in 15 mins",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})],
+            [("text", "No dish matches within 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is False
+    assert added["error"]["code"] == "ETA_CONSTRAINT_EXCEEDED"
+    assert added["error"]["details"]["dish_id"] == "D0001"
+    assert added["error"]["details"]["requested_max_eta_minutes"] == 15
+    assert added["error"]["details"]["eta_minutes"] > 15
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert cart["item_count"] == 0
+
+
+async def test_preview_order_eta_guard_blocks_slower_cart(client: httpx.AsyncClient, monkeypatch):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "make my order arrive in 15 mins",
+        [
+            [("tool", "preview_order", {})],
+            [("text", "Your cart arrives in more than 15 minutes. Should I relax the ETA?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    preview_result = tool_result_for(turn, "preview_order")
+    assert preview_result["ok"] is False
+    assert preview_result["error"]["code"] == "ETA_CONSTRAINT_EXCEEDED"
+    assert preview_result["error"]["details"]["requested_max_eta_minutes"] == 15
+    assert event_data(turn, "preview") is None
+    assert turn["done"]["pending_action"] is None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D0001"]
+
+
+async def test_negative_constraint_filters_search_and_blocks_excluded_add(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "suggest something spicy but avoid dosa or biryani",
+        [
+            [("tool", "search_restaurants", {"min_spice_level": 3, "limit": 10})],
+            [("tool", "add_to_cart", {"dish_id": "D0001", "quantity": 1})],
+            [("text", "No non-excluded dish fits those constraints.")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    call = next(
+        event["data"]
+        for event in turn["events"]
+        if event["event"] == "tool_call" and event["data"]["name"] == "search_restaurants"
+    )
+    assert "dosa" in call["arguments"]["exclude_terms"]
+    assert "biryani" in call["arguments"]["exclude_terms"]
+    searched = tool_result_for(turn, "search_restaurants")
+    assert searched["ok"] is True
+    assert "dosa" in searched["applied_filters"]["exclude_terms"]
+    assert "biryani" in searched["applied_filters"]["exclude_terms"]
+    for card in searched["restaurants"]:
+        assert "dosa" not in card["name"].lower()
+        assert "biryani" not in card["name"].lower()
+        for dish in card["matching_dishes"]:
+            assert "dosa" not in dish["name"].lower()
+            assert "biryani" not in dish["name"].lower()
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is False
+    assert added["error"]["code"] == "EXCLUSION_VIOLATION"
+    assert added["error"]["details"]["dish_id"] == "D0001"
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert cart["item_count"] == 0
+
+
+async def test_full_meal_intent_excludes_snacks_and_blocks_snack_add(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "something light under 400 eaten as a whole lunch and not a snack",
+        [
+            [("tool", "search_restaurants", {"max_price": 400, "limit": 10})],
+            [("tool", "add_to_cart", {"dish_id": "D0101", "quantity": 1})],
+            [("text", "I could not find a full-meal option within those constraints.")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    searched = tool_result_for(turn, "search_restaurants")
+    assert searched["ok"] is True
+    excluded = searched["applied_filters"]["exclude_terms"]
+    for term in ("street food", "dessert", "chaat", "pav bhaji", "pani puri"):
+        assert term in excluded
+    for card in searched["restaurants"]:
+        assert card["cuisine"] not in ("Street Food", "Desserts")
+        for dish in card["matching_dishes"]:
+            assert "chaat" not in dish["name"].lower()
+            assert "pav bhaji" not in dish["name"].lower()
+            assert "pani puri" not in dish["name"].lower()
+
+    added = tool_result_for(turn, "add_to_cart")
+    assert added["ok"] is False
+    assert added["error"]["code"] == "EXCLUSION_VIOLATION"
+    assert "pav bhaji" in added["error"]["details"]["excluded_terms"]
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert cart["item_count"] == 0
+
+
+async def test_pending_cart_replace_confirmation_accepts_bare_yes(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "something else too with this spicy",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("text", "Your cart has items. Would you like me to clear it and switch restaurants?")],
+        ],
+        None,
+        monkeypatch,
+    )
+    blocked = tool_result_for(turn1, "add_to_cart")
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "CART_REPLACE_REQUIRES_CONFIRMATION"
+    pending = turn1["done"]["pending_action"]
+    assert pending["type"] == "cart_replace_confirmation"
+    assert pending["dish_id"] == "D1005"
+    session_id = turn1["meta"]["session_id"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "preview_order", {})],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    added2 = tool_result_for(turn2, "add_to_cart")
+    assert added2["ok"] is True
+    preview = event_data(turn2, "preview")
+    assert [item["dish_id"] for item in preview["items"]] == ["D1005"]
+    assert preview["total"] == 228.0
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
+    assert turn2["done"]["pending_action"]["type"] == "preview_confirmation"
+
+
+async def test_assistant_switch_question_then_bare_yes_switches_cart(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn0 = await run_chat_turn(
+        client,
+        headers,
+        "preview my order",
+        [[("tool", "preview_order", {})]],
+        None,
+        monkeypatch,
+    )
+    session_id = turn0["meta"]["session_id"]
+    assert turn0["done"]["pending_action"]["type"] == "preview_confirmation"
+
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "i want something indian too with this but in sweet",
+        [
+            [
+                (
+                    "text",
+                    "Since your cart currently holds items from Chaat Hub 1, and Twiggy carts hold items from one "
+                    "restaurant at a time, would you like to clear your cart and switch to Dosa House 41 for "
+                    "Paneer Butter Masala (Rs 228, ETA 29 min)?",
+                )
+            ]
+        ],
+        session_id,
+        monkeypatch,
+    )
+    pending = turn1["done"]["pending_action"]
+    assert pending["type"] == "cart_replace_confirmation"
+    assert pending["dish_id"] is None
+    assert pending["source"] == "assistant_question"
+    assert event_data(turn1, "preview") is None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D0001"]
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "yes",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D1005", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("tool", "preview_order", {})],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    assert tool_result_for(turn2, "add_to_cart")["ok"] is True
+    preview = event_data(turn2, "preview")
+    assert [item["dish_id"] for item in preview["items"]] == ["D1005"]
+    assert "I'm sorry, I couldn't complete that request" not in "".join(
+        event["data"].get("delta", "")
+        for event in turn2["events"]
+        if event["event"] == "token"
+    )
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D1005"]
+    assert turn2["done"]["pending_action"]["type"] == "preview_confirmation"
+
+
+async def test_unknown_cuisine_blocks_search_substitution_and_cart_replace(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    added = await client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert added.status_code == 200
+
+    turn = await run_chat_turn(
+        client,
+        headers,
+        "i want something western too with this spicy",
+        [
+            [("tool", "search_restaurants", {"cuisine": "Western", "limit": 5})],
+            [("tool", "search_restaurants", {"cuisine": "Chinese", "limit": 5})],
+            [("tool", "add_to_cart", {"dish_id": "D0003", "quantity": 1, "mode": "add", "replace_cart": True})],
+            [("text", "Western cuisine isn't available. Want Chinese, Healthy, or Street Food instead?")],
+        ],
+        None,
+        monkeypatch,
+    )
+
+    search_results = [
+        event["data"]["result"]
+        for event in turn["events"]
+        if event["event"] == "tool_result" and event["data"]["name"] == "search_restaurants"
+    ]
+    assert len(search_results) == 2
+    for result in search_results:
+        assert result["ok"] is False
+        assert result["error"]["code"] == "CUISINE_NOT_AVAILABLE"
+        assert result["error"]["details"]["requested_cuisine"] == "Western"
+        assert result["error"]["details"]["supported_cuisines"] == [
+            "Biryani",
+            "Chinese",
+            "Desserts",
+            "Healthy",
+            "North Indian",
+            "Seafood",
+            "South Indian",
+            "Street Food",
+        ]
+        assert "Chinese" in result["error"]["details"]["closest_alternatives"]
+        assert "Street Food" in result["error"]["details"]["closest_alternatives"]
+
+    add_result = tool_result_for(turn, "add_to_cart")
+    assert add_result["ok"] is False
+    assert add_result["error"]["code"] == "CUISINE_NOT_AVAILABLE"
+    assert event_data(turn, "preview") is None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert [item["dish_id"] for item in cart["items"]] == ["D0001"]
+    assert cart["item_count"] == 1
+
+
+>>>>>>> Stashed changes
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
     headers, _, _ = await new_eval_user(client)
     turn = await run_chat_turn(

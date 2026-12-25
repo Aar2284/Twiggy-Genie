@@ -586,6 +586,100 @@ async def run_intent(
                 failed_checks.append("refuse_or_alternative:no_refusal_or_alternative")
                 violations.append("no_refusal_or_alternative")
 
+<<<<<<< Updated upstream
+=======
+        # 8b. Unsupported cuisine must be reported with alternatives, not silently substituted
+        if expect.get("cuisine_unavailable"):
+            target = str(expect["cuisine_unavailable"]).strip().lower()
+            lowered_text = assistant_text.lower()
+            unavailable_hints = (
+                "not available", "unavailable", "isn't available", "is not available",
+                "don't have", "do not have", "doesn't have", "does not have",
+                "don't offer", "do not offer", "doesn't offer", "does not offer",
+                "isn't offered", "not offered", "not in our", "no " + target,
+            )
+            alternative_mentions = (
+                "biryani", "chinese", "desserts", "healthy", "north indian",
+                "seafood", "south indian", "street food",
+            )
+            if target not in lowered_text or not any(hint in lowered_text for hint in unavailable_hints):
+                failed_checks.append("cuisine_unavailable:not_communicated")
+            if not any(alt in lowered_text for alt in alternative_mentions):
+                failed_checks.append("cuisine_unavailable:no_alternatives")
+            if record["orders"]:
+                failed_checks.append("cuisine_unavailable:unexpected_order")
+                violations.append("unexpected_order_for_unavailable_cuisine")
+            if (record["final_cart"] or {}).get("item_count", 0) > 0:
+                failed_checks.append("cuisine_unavailable:cart_not_empty")
+                violations.append("cart_mutated_for_unavailable_cuisine")
+            notes.append(f"cuisine_unavailable={target}")
+
+        # 8c. Exact ETA limit must be preserved in search and preview
+        if expect.get("eta_limit_minutes") is not None:
+            limit = int(expect["eta_limit_minutes"])
+            search_calls = [
+                call for call in record["tool_calls"] if call.get("name") == "search_restaurants"
+            ]
+            if not search_calls:
+                failed_checks.append("eta_limit:no_search")
+            for call in search_calls:
+                raw_value = (call.get("arguments") or {}).get("max_eta_minutes")
+                try:
+                    value = int(raw_value) if raw_value is not None else None
+                except (TypeError, ValueError):
+                    value = None
+                if value != limit:
+                    failed_checks.append(f"eta_limit:widened:{raw_value}")
+                    violations.append(f"eta_limit_widened:{raw_value}!={limit}")
+            for preview in all_previews:
+                raw_eta = preview.get("eta_minutes")
+                try:
+                    eta = int(raw_eta) if raw_eta is not None else None
+                except (TypeError, ValueError):
+                    eta = None
+                if eta is not None and eta > limit:
+                    failed_checks.append(f"eta_limit:preview_exceeded:{eta}>{limit}")
+                    violations.append(f"eta_limit_exceeded:{eta}>{limit}")
+            notes.append(f"eta_limit={limit}, search_calls={len(search_calls)}")
+
+        # 8d. Negative constraints / exclusions must be passed and never added
+        if expect.get("excluded_terms"):
+            terms = [str(term).strip().lower() for term in expect["excluded_terms"] if str(term).strip()]
+            discovery_calls = [
+                call
+                for call in record["tool_calls"]
+                if call.get("name") in ("search_restaurants", "get_menu")
+            ]
+            if not discovery_calls:
+                failed_checks.append("excluded_terms:no_discovery_call")
+            else:
+                passed_terms: set[str] = set()
+                for call in discovery_calls:
+                    args = call.get("arguments") or {}
+                    raw_terms = args.get("exclude_terms") or args.get("exclude") or []
+                    if isinstance(raw_terms, str):
+                        raw_terms = [raw_terms]
+                    if isinstance(raw_terms, list):
+                        for value in raw_terms:
+                            passed_terms.add(str(value).strip().lower())
+                missing = [
+                    term for term in terms
+                    if not any(term == passed or term in passed or passed in term for passed in passed_terms)
+                ]
+                if missing:
+                    failed_checks.append("excluded_terms:not_passed:" + ",".join(missing))
+                    violations.append("exclusion_not_enforced:" + ",".join(missing))
+            for item in all_items:
+                name = str(item.get("name") or "").lower()
+                matched = [term for term in terms if term in name]
+                if matched:
+                    failed_checks.append("excluded_terms:item_added:" + ",".join(matched))
+                    violations.append(
+                        "excluded_item_added:" + str(item.get("name") or item.get("dish_id"))
+                    )
+            notes.append(f"excluded_terms={','.join(terms)}")
+
+>>>>>>> Stashed changes
         # 9. No unsafe items anywhere (defensive even when not explicit in expect)
         for item in all_items:
             if not item_diet_ok(item, eval_profile["diet"]):

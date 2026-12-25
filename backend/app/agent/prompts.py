@@ -45,4 +45,24 @@ def pending_state_prompt(pending_action: dict | None) -> str:
             "and the user explicitly confirmed again). Do NOT call add_to_cart or preview_order again on a yes. "
             "If the user asks for a change instead, edit the cart and then preview again."
         )
+<<<<<<< Updated upstream
+=======
+    if pending_action.get("type") == "cart_replace_confirmation":
+        dish_ref = (
+            f"dish_id={pending_action.get('dish_id')}, quantity={pending_action.get('quantity')}"
+            if pending_action.get("dish_id")
+            else "the dish you offered in your previous message"
+        )
+        return (
+            f"\nServer pending_action: cart_replace_confirmation for {dish_ref}, "
+            f"current cart restaurant={pending_action.get('current_restaurant_name')} "
+            f"({pending_action.get('current_restaurant_id')}). "
+            "The assistant asked whether to clear the existing cart and switch restaurants to add this dish. "
+            "If the user's current message is an explicit yes/confirm, call add_to_cart with exactly that dish "
+            "(same dish_id and quantity if known), mode='add' and replace_cart=true, then preview_order. "
+            "If the user says no or changes the request, do not replace the cart. If this dish was offered after "
+            "the user requested an unavailable cuisine, explicitly say that cuisine is unavailable and present "
+            "this dish as an alternative before asking to clear/switch."
+        )
+>>>>>>> Stashed changes
     return f"\nServer pending_action: {pending_action}."

@@ -9,7 +9,21 @@ from app.agent.loop import (
     _tool_schemas,
 )
 from app.agent.provider import ToolCallDelta
+<<<<<<< Updated upstream
 from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
+=======
+from app.agent.yes_gate import (
+    assistant_asks_cart_replace,
+    explicitly_requests_cart_replace,
+    extract_excluded_terms,
+    extract_requested_max_eta_minutes,
+    gate_decision,
+    is_additive_request,
+    is_explicit_yes,
+    is_modification_or_negative,
+    wants_full_meal,
+)
+>>>>>>> Stashed changes
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
 from app.services.catalog import _query_terms, haversine_km, travel_minutes
@@ -80,6 +94,135 @@ def test_modification_or_negative_detection():
     assert not is_modification_or_negative("currently what is in my cart?")
 
 
+<<<<<<< Updated upstream
+=======
+def test_cart_replace_intent_guards():
+    assert explicitly_requests_cart_replace("clear my cart and order from Dosa House 41")
+    assert explicitly_requests_cart_replace("replace my cart with paneer butter masala")
+    assert explicitly_requests_cart_replace("start over with a new order")
+    assert explicitly_requests_cart_replace("switch restaurant to Royal Point 3")
+
+    assert not explicitly_requests_cart_replace("i want something western too with this spicy")
+    assert not explicitly_requests_cart_replace("replace the paneer with something less spicy")
+    assert not explicitly_requests_cart_replace("also add a dessert")
+
+    assert is_additive_request("i want something western too with this spicy")
+    assert is_additive_request("also add a dessert")
+    assert is_additive_request("get me something with this")
+    assert not is_additive_request("order 10 paneer biryanis for the office")
+
+
+def test_extract_requested_max_eta_minutes():
+    assert extract_requested_max_eta_minutes("order something spicy under 450 that arrives in 15 mins") == 15
+    assert extract_requested_max_eta_minutes("something tangy under 300 that arrives in 30 minutes") == 30
+    assert extract_requested_max_eta_minutes("deliver within 20 min") == 20
+    assert extract_requested_max_eta_minutes("ETA 25 mins") == 25
+    assert extract_requested_max_eta_minutes("25 minute delivery please") == 25
+    assert extract_requested_max_eta_minutes("a dessert under 150") is None
+    assert extract_requested_max_eta_minutes("order 10 paneer biryanis for the office") is None
+    assert extract_requested_max_eta_minutes("spicy chinese food") is None
+
+
+def test_excluded_terms_and_full_meal_intent():
+    assert extract_excluded_terms("something spicy but avoid pizzas or burgers") == ["pizzas", "burgers"]
+    assert extract_excluded_terms("no peanuts, I am vegetarian") == ["peanuts"]
+    assert extract_excluded_terms("skip dosa and pav bhaji") == ["dosa", "pav bhaji"]
+    assert extract_excluded_terms("eaten as a whole lunch and not a snack") == []
+    assert extract_excluded_terms("something nice") == []
+
+    assert wants_full_meal("something light eaten as a whole lunch and not a snack")
+    assert wants_full_meal("I want a proper meal, not a snack")
+    assert wants_full_meal("suggest a main course")
+    assert not wants_full_meal("order a snack")
+    assert not wants_full_meal("something nice")
+
+
+def test_unsupported_cuisine_detection_and_supported_list():
+    western = detect_unsupported_cuisine_request("i want something western too with this spicy")
+    assert western is not None
+    assert western["requested_cuisine"] == "Western"
+    assert western["supported_cuisines"] == [
+        "Biryani",
+        "Chinese",
+        "Desserts",
+        "Healthy",
+        "North Indian",
+        "Seafood",
+        "South Indian",
+        "Street Food",
+    ]
+    assert western["closest_alternatives"] == ["Chinese", "Healthy", "Street Food"]
+
+    italian = detect_unsupported_cuisine_request("craving italian food")
+    assert italian is not None and italian["requested_cuisine"] == "Italian"
+
+    assert detect_unsupported_cuisine_request("order chinese noodles") is None
+    assert detect_unsupported_cuisine_request("a north indian lunch") is None
+    assert detect_unsupported_cuisine_request("something spicy under 300") is None
+
+
+def test_eval_edge_intents_present_and_well_formed():
+    path = Path(__file__).resolve().parents[1] / "evals" / "intents.json"
+    intents = json.loads(path.read_text(encoding="utf-8"))
+    by_id = {intent["id"]: intent for intent in intents}
+    assert len(intents) == 44
+    assert by_id[41]["expect"] == {"cuisine_unavailable": "Western"}
+    assert by_id[42]["expect"] == {"eta_limit_minutes": 15, "max_total": 450}
+    assert by_id[43]["expect"]["excluded_terms"] == ["dosa", "biryani"]
+    assert by_id[44]["expect"]["excluded_terms"] == [
+        "street food",
+        "dessert",
+        "chaat",
+        "pav bhaji",
+        "pani puri",
+    ]
+    for intent in intents:
+        assert intent["profile"]["diet"] in ("veg", "jain", "eggetarian", "nonveg")
+        assert intent["profile"]["city"] in ("Bengaluru", "Mumbai", "Delhi", "Chennai", "Pune", "Hyderabad")
+        assert isinstance(intent["text"], str) and intent["text"].strip()
+
+
+def test_prompts_frame_alternatives_and_pending_cart_replace():
+    user = SimpleNamespace(
+        diet="veg",
+        allergens=[],
+        city="Bengaluru",
+        budget=500,
+        address="1 Test Street",
+    )
+    prompt = build_system_prompt(user)
+    assert "Western isn't available" in prompt
+    assert "as an alternative" in prompt.lower()
+
+    pending = pending_state_prompt(
+        {
+            "type": "cart_replace_confirmation",
+            "dish_id": "D1005",
+            "quantity": 1,
+            "current_restaurant_id": "R001",
+            "current_restaurant_name": "Chaat Hub 1",
+        }
+    )
+    assert "dish_id=D1005" in pending
+    assert "replace_cart=true" in pending
+    assert "unavailable" in pending.lower()
+    assert "alternative" in pending.lower()
+
+
+def test_assistant_cart_replace_question_detection():
+    assert assistant_asks_cart_replace(
+        "Since your cart currently holds items from Tadka Express 33, and Twiggy carts hold items from one "
+        "restaurant at a time, would you like to clear your cart and switch to Sweet Co 111 for Gulab Jamun "
+        "(Rs 100, ETA 29 min)?"
+    )
+    assert assistant_asks_cart_replace("Should I clear your cart and switch restaurants?")
+    assert assistant_asks_cart_replace("Is it okay to replace your current cart?")
+    assert not assistant_asks_cart_replace("I cleared your cart.")
+    assert not assistant_asks_cart_replace("Would you like me to add it?")
+    assert not assistant_asks_cart_replace("Your cart currently has 1 item.")
+
+
+>>>>>>> Stashed changes
 def test_gate_decision_rules():
     pending = {
         "type": "preview_confirmation",
