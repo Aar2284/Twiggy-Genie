@@ -85,10 +85,10 @@ describe('mock chat scenarios', () => {
     expect(secondPreview.confirmation_id).not.toBe(firstPreview.confirmation_id)
   })
 
-  it('additive refinement edge case: "western too with this spicy" keeps the old item and does not replace the cart', () => {
+  it('additive refinement edge case: "chinese too with this spicy" keeps the old item and does not replace the cart', () => {
     const state = createMockChatState()
     buildMockChatEvents('order something spicy under 300', state)
-    const turn = buildMockChatEvents('i want something western too with this spicy', state)
+    const turn = buildMockChatEvents('i want something chinese too with this spicy', state)
     const addCall = eventsOf(turn, 'tool_call')[0].data as {
       name: string
       arguments: Record<string, unknown>
@@ -101,6 +101,48 @@ describe('mock chat scenarios', () => {
     expect(dishIds).toContain('D0001')
     expect(dishIds).toContain('D0003')
     expect(preview.total).toBeGreaterThan(343)
+  })
+
+  it('unavailable cuisine states it is unavailable and proposes alternatives without changing cart', () => {
+    const state = createMockChatState()
+    const beforeCount = state.cart.item_count
+    const events = buildMockChatEvents('i want something western for lunch', state)
+    const result = eventsOf(events, 'tool_result')[0].data as {
+      ok: boolean
+      result: { error: { code: string; details: { closest_alternatives: string[] } } }
+    }
+    expect(result.ok).toBe(false)
+    expect(result.result.error.code).toBe('CUISINE_NOT_AVAILABLE')
+    expect(result.result.error.details.closest_alternatives).toContain('Chinese')
+    const text = eventsOf(events, 'token')
+      .map((event) => (event.data as { delta: string }).delta)
+      .join(' ')
+    expect(text).toContain("Western isn't available")
+    expect(text).toContain('alternative')
+    expect(eventsOf(events, 'order')).toHaveLength(0)
+    expect(state.cart.item_count).toBe(beforeCount)
+  })
+
+  it('exact ETA guard keeps max_eta_minutes at 15 and asks before widening', () => {
+    const events = buildMockChatEvents('order something spicy under 450 that arrives in 15 minutes')
+    const call = eventsOf(events, 'tool_call')[0].data as {
+      name: string
+      arguments: Record<string, unknown>
+    }
+    expect(call.name).toBe('search_restaurants')
+    expect(call.arguments.max_eta_minutes).toBe(15)
+    expect(eventsOf(events, 'preview')).toHaveLength(0)
+    const text = eventsOf(events, 'token')
+      .map((event) => (event.data as { delta: string }).delta)
+      .join(' ')
+    expect(text).toContain('Nothing arrives within 15 minutes')
+  })
+
+  it('stale confirmation scenario emits an expiry error and does not place an order', () => {
+    const events = buildMockChatEvents('place stale confirmation')
+    const error = eventsOf(events, 'error')[0].data as { error: { code: string } }
+    expect(error.error.code).toBe('CONFIRMATION_EXPIRED')
+    expect(eventsOf(events, 'order')).toHaveLength(0)
   })
 
   it('over-budget requires two explicit yes turns and places with confirm_over_budget', () => {

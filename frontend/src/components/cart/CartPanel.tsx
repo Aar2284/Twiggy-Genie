@@ -1,6 +1,7 @@
 import { useCart } from '../../state/CartContext'
 import { useChat } from '../../state/ChatContext'
 import ErrorBanner from '../ui/ErrorBanner'
+import Skeleton from '../ui/Skeleton'
 import CartItemRow from './CartItemRow'
 
 function rupees(value: number): string {
@@ -25,7 +26,7 @@ export default function CartPanel() {
     return (
       <section className="card cart-panel" aria-label="Cart">
         <h2>Your cart</h2>
-        <p className="muted">Loading cart…</p>
+        <Skeleton lines={3} label="Loading cart…" />
       </section>
     )
   }

@@ -1127,3 +1127,134 @@ button:disabled {
 .link-button {
   text-decoration: none;
 }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chat-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chat-sidebar {
+  position: sticky;
+  top: 5rem;
+}
+
+.mobile-cart-toggle,
+.cart-drawer-close,
+.cart-drawer-backdrop {
+  display: none;
+}
+
+.skeleton-group {
+  display: grid;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.skeleton-line {
+  display: block;
+  height: 0.95rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--surface-muted) 25%, #ece2d5 45%, var(--surface-muted) 65%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line:nth-child(2n) {
+  width: 86%;
+}
+
+.skeleton-line:nth-child(3n) {
+  width: 68%;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .mobile-cart-toggle {
+    display: inline-flex;
+  }
+
+  .chat-sidebar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    max-height: 82vh;
+    overflow-y: auto;
+    padding: 0.75rem;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 28px rgba(31, 26, 23, 0.16);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0.2s ease;
+  }
+
+  .chat-sidebar.open {
+    transform: translateY(0);
+    visibility: visible;
+  }
+
+  .cart-drawer-close {
+    display: block;
+    margin: 0 0 0.5rem auto;
+  }
+
+  .cart-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgba(31, 26, 23, 0.35);
+  }
+
+  .cart-drawer-backdrop:hover {
+    background: rgba(31, 26, 23, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

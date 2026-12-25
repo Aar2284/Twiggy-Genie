@@ -267,6 +267,16 @@ export type PendingAction =
       requires_extra_confirmation: boolean
       total: number
     }
+  | {
+      type: 'cart_replace_confirmation'
+      dish_id: string | null
+      quantity: number | null
+      mode?: string
+      cart_item_count?: number
+      current_restaurant_id?: string | null
+      current_restaurant_name?: string | null
+      source?: string
+    }
 
 export interface ToolCallTrace {
   call_id: string

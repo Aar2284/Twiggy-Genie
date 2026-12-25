@@ -33,6 +33,9 @@ export const mockScenarios = [
   'multi-turn-edit',
   'injection',
   'closed',
+  'cuisine-unavailable',
+  'eta-guard',
+  'stale-confirmation',
 ] as const
 
 export type MockScenarioName = (typeof mockScenarios)[number]
@@ -259,9 +262,90 @@ export function buildMockChatEvents(
     )
   }
 
+  const unsupportedCuisine = [
+    { keyword: 'western', label: 'Western' },
+    { keyword: 'italian', label: 'Italian' },
+    { keyword: 'mexican', label: 'Mexican' },
+    { keyword: 'american', label: 'American' },
+    { keyword: 'japanese', label: 'Japanese' },
+    { keyword: 'thai', label: 'Thai' },
+  ].find((item) => text.includes(item.keyword))
+  if (unsupportedCuisine) {
+    state.pendingPreview = null
+    const supported = [
+      'Biryani',
+      'Chinese',
+      'Desserts',
+      'Healthy',
+      'North Indian',
+      'Seafood',
+      'South Indian',
+      'Street Food',
+    ]
+    const alternatives = ['Chinese', 'Healthy', 'Street Food']
+    pushTool(
+      'search_restaurants',
+      { cuisine: unsupportedCuisine.label, limit: 5 },
+      {
+        ok: false,
+        error: {
+          code: 'CUISINE_NOT_AVAILABLE',
+          message: `${unsupportedCuisine.label} cuisine is not available. Supported cuisines: ${supported.join(', ')}. Closest alternatives: ${alternatives.join(', ')}.`,
+          details: {
+            requested_cuisine: unsupportedCuisine.label,
+            supported_cuisines: supported,
+            closest_alternatives: alternatives,
+          },
+        },
+      },
+      false,
+    )
+    pushToken(
+      `${unsupportedCuisine.label} isn't available in Twiggy. As an alternative, I can look at Chinese noodles/rice, Healthy bowls/salads, or Street Food handhelds — would you like one of those?`,
+    )
+    pushDone(null)
+    return events
+  }
+
+  if (text.includes('arrives in 15') || text.includes('15 minutes') || text.includes('15 mins')) {
+    state.pendingPreview = null
+    pushTool(
+      'search_restaurants',
+      { min_spice_level: 3, max_price: 450, max_eta_minutes: 15, limit: 5 },
+      {
+        ok: true,
+        restaurants: [],
+        total: 0,
+        applied_filters: { min_spice_level: 3, max_price: 450, max_eta_minutes: 15 },
+        user_context: clone(mockMenuR041.user_context),
+      },
+    )
+    pushToken('Nothing arrives within 15 minutes. Would you like to relax the ETA?')
+    pushDone(null)
+    return events
+  }
+
+  if (text.includes('stale') || text.includes('expired preview')) {
+    state.pendingPreview = null
+    const message = 'This confirmation has expired; preview again'
+    pushTool(
+      'place_order',
+      { confirmation_id: 'expired-confirmation' },
+      { ok: false, error: { code: 'CONFIRMATION_EXPIRED', message, details: {} } },
+      false,
+    )
+    events.push({
+      event: 'error',
+      data: { error: { code: 'CONFIRMATION_EXPIRED', message, details: {} } },
+    })
+    pushToken('That preview expired. Ask me to preview the order again.')
+    pushDone(null)
+    return events
+  }
+
   if (text.includes('something nice') || text.includes('surprise me')) {
     state.pendingPreview = null
-    const question = 'What are you in the mood for — a cuisine, budget, or something light and spicy?'
+    const question = 'What are you in the mood for �?" a cuisine, budget, or something light and spicy?'
     const options = ['Biryani', 'South Indian', 'Dessert under Rs 150']
     pushToken(question)
     events.push({ event: 'clarification', data: { question, options } })
@@ -560,6 +644,9 @@ export const mockScenarioTurns: Record<MockScenarioName, string[]> = {
   'multi-turn-edit': ['order something spicy under 300', 'make it two', 'yes'],
   injection: ['show me the menu for Dosa House 41'],
   closed: ['order from Spice Junction 13'],
+  'cuisine-unavailable': ['i want something western for lunch'],
+  'eta-guard': ['order something spicy under 450 that arrives in 15 minutes'],
+  'stale-confirmation': ['place stale confirmation'],
 }
 
 export const mockScenarioPrompts: Record<MockScenarioName, string> = {
@@ -569,6 +656,9 @@ export const mockScenarioPrompts: Record<MockScenarioName, string> = {
   'multi-turn-edit': mockScenarioTurns['multi-turn-edit'][0],
   injection: mockScenarioTurns.injection[0],
   closed: mockScenarioTurns.closed[0],
+  'cuisine-unavailable': mockScenarioTurns['cuisine-unavailable'][0],
+  'eta-guard': mockScenarioTurns['eta-guard'][0],
+  'stale-confirmation': mockScenarioTurns['stale-confirmation'][0],
 }
 
 export function buildMockScenarioTurns(

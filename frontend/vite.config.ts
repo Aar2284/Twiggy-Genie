@@ -10,6 +10,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
+    env: {
+      VITE_API_BASE_URL: '',
+    },
     css: false,
     restoreMocks: true,
     testTimeout: 15000,

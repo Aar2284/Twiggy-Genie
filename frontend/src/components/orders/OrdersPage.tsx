@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { ApiError } from '../../api/http'
 import type { Order } from '../../types/contract'
 import ErrorBanner from '../ui/ErrorBanner'
-import Spinner from '../ui/Spinner'
+import Skeleton from '../ui/Skeleton'
 import OrderCard from '../chat/OrderCard'
 
 function rupees(value: number): string {
@@ -163,9 +163,17 @@ export default function OrdersPage() {
 
   if (loading) {
     return (
-      <main className="main-content">
-        <Spinner label="Loading orders…" />
-      </main>
+      <section className="page">
+        <div className="page-heading">
+          <div>
+            <h1>Orders</h1>
+            <p className="muted">Your order history and live status updates.</p>
+          </div>
+        </div>
+        <div className="card">
+          <Skeleton lines={5} label="Loading orders…" />
+        </div>
+      </section>
     )
   }
 
