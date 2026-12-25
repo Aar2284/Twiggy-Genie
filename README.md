@@ -102,7 +102,7 @@ cd backend
 python evals/run_evals.py --base-url https://twiggy-genie-evth.onrender.com --limit 25 --delay 1 --out evals/results/2026-12-22-baseline.json
 ```
 
-Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost.
+Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, plus local regression edge intents 41–44 (unknown Western cuisine with alternatives, exact 15-minute ETA, negative exclusions, whole-lunch-not-snack), and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost.
 
 #### Baseline run — 2026-12-22 on live Render (`--limit 25 --delay 1`)
 
