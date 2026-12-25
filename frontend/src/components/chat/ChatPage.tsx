@@ -22,23 +22,30 @@ export default function ChatPage() {
       <div className="chat-layout">
         <div className="card chat-panel">
           <div className="chat-heading">
-            <div>
+            <div className="chat-heading-title">
+              <span className="eyebrow">Genie concierge</span>
               <h1>Genie</h1>
               <p className="muted">Visible tool calls, previews, and confirmation before every order.</p>
             </div>
-            <div className="chat-heading-actions">
-              <button
-                type="button"
-                className="button-secondary mobile-cart-toggle"
-                onClick={() => setCartOpen((open) => !open)}
-                aria-expanded={cartOpen}
-                aria-controls="chat-cart"
-              >
-                {cartOpen ? 'Hide cart' : 'Cart'}
-              </button>
-              <button type="button" className="button-secondary" onClick={resetChat} disabled={streaming}>
-                New chat
-              </button>
+            <div className="chat-heading-side">
+              <span className="live-pill">
+                <span className="live-dot" aria-hidden="true" />
+                {streaming ? 'Thinking…' : 'Ready to help'}
+              </span>
+              <div className="chat-heading-actions">
+                <button
+                  type="button"
+                  className="button-secondary mobile-cart-toggle"
+                  onClick={() => setCartOpen((open) => !open)}
+                  aria-expanded={cartOpen}
+                  aria-controls="chat-cart"
+                >
+                  {cartOpen ? 'Hide cart' : 'Cart'}
+                </button>
+                <button type="button" className="button-secondary" onClick={resetChat} disabled={streaming}>
+                  New chat
+                </button>
+              </div>
             </div>
           </div>
 

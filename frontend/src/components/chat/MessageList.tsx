@@ -7,9 +7,9 @@ import OrderStatusBubble from './OrderStatusBubble'
 import PreviewCard from './PreviewCard'
 
 const STARTER_PROMPTS = [
-  'Order something spicy under ₹300 that arrives in 30 minutes',
-  'Order 10 paneer biryanis for the office',
-  'Something nice',
+  { text: 'Order something spicy under ₹300 that arrives in 30 minutes', tag: 'Quick dinner' },
+  { text: 'Order 10 paneer biryanis for the office', tag: 'Group order' },
+  { text: 'Something nice', tag: 'Surprise me' },
 ]
 
 export default function MessageList() {
@@ -18,17 +18,37 @@ export default function MessageList() {
   if (thread.length === 0) {
     return (
       <div className="empty-chat">
-        <p className="muted">Tell Genie what you feel like eating. It will show every tool step and confirm before ordering.</p>
-        <div className="chip-row">
-          {STARTER_PROMPTS.map((prompt) => (
+        <div className="empty-chat-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="30" height="30" fill="none">
+            <path
+              d="M24 6c1 8.2 5 12.2 13.2 13.2C29 20.2 25 24.2 24 32.4c-1-8.2-5-12.2-13.2-13.2C19 18.2 23 14.2 24 6Z"
+              fill="currentColor"
+            />
+            <path
+              d="M36 29c.4 3.4 2.1 5.1 5.5 5.5-3.4.4-5.1 2.1-5.5 5.5-.4-3.4-2.1-5.1-5.5-5.5 3.4-.4 5.1-2.1 5.5-5.5Z"
+              fill="currentColor"
+              opacity=".65"
+            />
+          </svg>
+        </div>
+        <span className="eyebrow">Start a conversation</span>
+        <h2>What are you craving today?</h2>
+        <p className="muted">
+          Tell Genie what you feel like eating. Every tool step is visible, and nothing is ordered until you confirm the preview.
+        </p>
+        <div className="starter-grid">
+          {STARTER_PROMPTS.map((item) => (
             <button
-              key={prompt}
+              key={item.text}
               type="button"
-              className="chip"
-              onClick={() => void sendMessage(prompt)}
+              className="starter-card"
+              onClick={() => void sendMessage(item.text)}
               disabled={streaming}
+              aria-label={item.text}
             >
-              {prompt}
+              <span className="starter-tag">{item.tag}</span>
+              <span className="starter-prompt">{item.text}</span>
+              <span className="starter-arrow" aria-hidden="true">→</span>
             </button>
           ))}
         </div>

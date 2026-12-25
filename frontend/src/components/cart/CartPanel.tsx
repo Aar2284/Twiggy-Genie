@@ -25,7 +25,18 @@ export default function CartPanel() {
   if (loading && !cart) {
     return (
       <section className="card cart-panel" aria-label="Cart">
-        <h2>Your cart</h2>
+        <div className="cart-panel-heading">
+          <div className="cart-title-row">
+            <span className="cart-panel-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+                <path d="M3 4h2l1.6 8.2a1.5 1.5 0 0 0 1.5 1.2h6.2a1.5 1.5 0 0 0 1.5-1.2L17 6.5H5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="8" cy="16.2" r="1" fill="currentColor" />
+                <circle cx="14" cy="16.2" r="1" fill="currentColor" />
+              </svg>
+            </span>
+            <h2>Your cart</h2>
+          </div>
+        </div>
         <Skeleton lines={3} label="Loading cart…" />
       </section>
     )
@@ -33,9 +44,27 @@ export default function CartPanel() {
 
   if (!cart || cart.item_count === 0) {
     return (
-      <section className="card cart-panel" aria-label="Cart">
-        <h2>Your cart</h2>
-        <p className="muted">Ask Genie to find something.</p>
+      <section className="card cart-panel cart-panel-empty" aria-label="Cart">
+        <div className="cart-panel-heading">
+          <div className="cart-title-row">
+            <span className="cart-panel-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+                <path d="M3 4h2l1.6 8.2a1.5 1.5 0 0 0 1.5 1.2h6.2a1.5 1.5 0 0 0 1.5-1.2L17 6.5H5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="8" cy="16.2" r="1" fill="currentColor" />
+                <circle cx="14" cy="16.2" r="1" fill="currentColor" />
+              </svg>
+            </span>
+            <h2>Your cart</h2>
+          </div>
+        </div>
+        <div className="cart-empty-art" aria-hidden="true">
+          <svg viewBox="0 0 64 48" width="64" height="48" fill="none">
+            <ellipse cx="32" cy="42" rx="22" ry="4" fill="currentColor" opacity=".08" />
+            <path d="M12 18h40l-4 19a4 4 0 0 1-4 3H20a4 4 0 0 1-4-3l-4-19Z" fill="currentColor" opacity=".12" />
+            <path d="M22 18c0-6 4-10 10-10s10 4 10 10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" opacity=".45" />
+          </svg>
+        </div>
+        <p className="muted">Ask Genie to find something delicious and it will appear here.</p>
         {error && <ErrorBanner message={error} />}
       </section>
     )
@@ -63,7 +92,17 @@ export default function CartPanel() {
   return (
     <section className="card cart-panel" aria-label="Cart">
       <div className="cart-panel-heading">
-        <h2>Your cart</h2>
+        <div className="cart-title-row">
+          <span className="cart-panel-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+              <path d="M3 4h2l1.6 8.2a1.5 1.5 0 0 0 1.5 1.2h6.2a1.5 1.5 0 0 0 1.5-1.2L17 6.5H5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="8" cy="16.2" r="1" fill="currentColor" />
+              <circle cx="14" cy="16.2" r="1" fill="currentColor" />
+            </svg>
+          </span>
+          <h2>Your cart</h2>
+          <span className="cart-count">{cart.item_count}</span>
+        </div>
         <button
           type="button"
           className="link-button"

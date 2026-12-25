@@ -8,6 +8,7 @@ import CitySelect, { CITIES, type City } from '../ui/CitySelect'
 import DietPicker, { DIET_OPTIONS } from '../ui/DietPicker'
 import ErrorBanner from '../ui/ErrorBanner'
 import Spinner from '../ui/Spinner'
+import AuthHero from './AuthHero'
 
 interface SignupForm {
   email: string
@@ -148,8 +149,21 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="main-content">
-      <div className="card auth-card auth-card-wide">
+    <main className="main-content auth-page">
+      <div className="auth-shell auth-shell-signup">
+        <AuthHero
+          eyebrow="A little personal, a lot delicious"
+          title="Set your taste. Genie handles the rest."
+          subtitle="Three quick steps tailor every search, cart and order to your diet, allergies, city and everyday budget."
+          tone="signup"
+          points={[
+            'Three-step onboarding: account, delivery, preferences',
+            'Diet and allergen guardrails applied in code',
+            'One-restaurant cart with clear previews before ordering',
+          ]}
+        />
+        <div className="card auth-card auth-card-wide auth-card-signup">
+        <span className="eyebrow">Create your profile</span>
         <h1>Create your Twiggy Genie profile</h1>
         <p className="muted">Three quick steps — account, delivery, and food preferences.</p>
 
@@ -266,6 +280,7 @@ export default function SignupPage() {
         <p className="auth-switch">
           Already have an account? <Link to="/login" state={location.state}>Log in</Link>
         </p>
+        </div>
       </div>
     </main>
   )

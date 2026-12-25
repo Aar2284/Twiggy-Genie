@@ -4,6 +4,7 @@ import { ApiError } from '../../api/http'
 import { useAuth } from '../../state/AuthContext'
 import ErrorBanner from '../ui/ErrorBanner'
 import Spinner from '../ui/Spinner'
+import AuthHero from './AuthHero'
 
 interface LocationState {
   from?: string
@@ -68,8 +69,20 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="main-content">
-      <div className="card auth-card">
+    <main className="main-content auth-page">
+      <div className="auth-shell">
+        <AuthHero
+          eyebrow="Your table is ready"
+          title="Dinner plans, handled with care."
+          subtitle="Tell Genie what sounds good. It searches Twiggy, respects your diet and allergies, and confirms every order before placing it."
+          points={[
+            'Personalised to your diet, allergens, city and budget',
+            'Every tool step visible in the conversation',
+            'Preview and confirm before any order is placed',
+          ]}
+        />
+        <div className="card auth-card auth-card-login">
+        <span className="eyebrow">Welcome back</span>
         <h1>Log in to Twiggy Genie</h1>
         <p className="muted">Order from Twiggy with a little help from Genie.</p>
 
@@ -126,6 +139,7 @@ export default function LoginPage() {
         <p className="auth-switch">
           New here? <Link to="/signup" state={location.state}>Create an account</Link>
         </p>
+        </div>
       </div>
     </main>
   )
