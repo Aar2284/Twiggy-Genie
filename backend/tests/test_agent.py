@@ -157,8 +157,6 @@ async def test_explicit_yes_blocks_duplicate_cart_edit_and_places(client: httpx.
     assert turn2["done"]["pending_action"] is None
 
 
-<<<<<<< Updated upstream
-=======
 async def test_additive_refinement_blocks_cart_replace_and_keeps_items(
     client: httpx.AsyncClient, monkeypatch
 ):
@@ -564,7 +562,6 @@ async def test_unknown_cuisine_blocks_search_substitution_and_cart_replace(
     assert cart["item_count"] == 1
 
 
->>>>>>> Stashed changes
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
     headers, _, _ = await new_eval_user(client)
     turn = await run_chat_turn(

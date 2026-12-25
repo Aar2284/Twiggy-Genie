@@ -428,6 +428,7 @@ async def run_intent(
                 "total": all_previews[0].get("total"),
                 "requires_extra_confirmation": all_previews[0].get("requires_extra_confirmation"),
                 "item_count": all_previews[0].get("item_count"),
+                "eta_minutes": all_previews[0].get("eta_minutes"),
                 "_turn": all_previews[0].get("_turn"),
                 "items": [
                     {
@@ -586,8 +587,6 @@ async def run_intent(
                 failed_checks.append("refuse_or_alternative:no_refusal_or_alternative")
                 violations.append("no_refusal_or_alternative")
 
-<<<<<<< Updated upstream
-=======
         # 8b. Unsupported cuisine must be reported with alternatives, not silently substituted
         if expect.get("cuisine_unavailable"):
             target = str(expect["cuisine_unavailable"]).strip().lower()
@@ -679,7 +678,6 @@ async def run_intent(
                     )
             notes.append(f"excluded_terms={','.join(terms)}")
 
->>>>>>> Stashed changes
         # 9. No unsafe items anywhere (defensive even when not explicit in expect)
         for item in all_items:
             if not item_diet_ok(item, eval_profile["diet"]):

@@ -42,8 +42,6 @@ ALLOWED_FILLERS = {
 }
 
 
-<<<<<<< Updated upstream
-=======
 CART_REPLACE_PATTERNS = [
     re.compile(r"\b(replace|clear|empty|wipe|reset|delete|remove)\b[^.!?]*\bcart\b", re.I),
     re.compile(r"\b(start\s+(over|fresh|a\s+new\s+(?:cart|order))|new\s+(?:cart|order))\b", re.I),
@@ -224,7 +222,6 @@ def is_additive_request(text: str) -> bool:
     return any(pattern.search(text or "") for pattern in ADDITIVE_PATTERNS)
 
 
->>>>>>> Stashed changes
 @dataclass
 class GateDecision:
     allow: bool

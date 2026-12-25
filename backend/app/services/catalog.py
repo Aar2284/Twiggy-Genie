@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,78 @@ from app.schemas.catalog import (
 )
 from app.schemas.common import ApiError, SortBy, UserContext
 from app.services.guardrails import check_dish, sanitize_untrusted_text
+
+SUPPORTED_CUISINES = (
+    "Biryani",
+    "Chinese",
+    "Desserts",
+    "Healthy",
+    "North Indian",
+    "Seafood",
+    "South Indian",
+    "Street Food",
+)
+
+UNSUPPORTED_CUISINE_ALTERNATIVES: dict[str, dict[str, Any]] = {
+    "western": {"label": "Western", "alternatives": ["Chinese", "Healthy", "Street Food"]},
+    "italian": {"label": "Italian", "alternatives": ["Chinese", "Healthy", "Street Food"]},
+    "american": {"label": "American", "alternatives": ["Healthy", "Chinese", "Street Food"]},
+    "mexican": {"label": "Mexican", "alternatives": ["Street Food", "North Indian", "Chinese"]},
+    "japanese": {"label": "Japanese", "alternatives": ["Chinese", "Seafood", "Healthy"]},
+    "thai": {"label": "Thai", "alternatives": ["Chinese", "Seafood", "Street Food"]},
+    "korean": {"label": "Korean", "alternatives": ["Chinese", "Street Food", "Seafood"]},
+    "vietnamese": {"label": "Vietnamese", "alternatives": ["Chinese", "Seafood", "Street Food"]},
+    "french": {"label": "French", "alternatives": ["Healthy", "North Indian", "Chinese"]},
+    "mediterranean": {"label": "Mediterranean", "alternatives": ["Healthy", "North Indian", "Seafood"]},
+    "middle eastern": {"label": "Middle Eastern", "alternatives": ["North Indian", "Street Food", "Healthy"]},
+    "european": {"label": "European", "alternatives": ["Chinese", "Healthy", "Street Food"]},
+    "continental": {"label": "Continental", "alternatives": ["Chinese", "Healthy", "Street Food"]},
+    "greek": {"label": "Greek", "alternatives": ["Healthy", "North Indian", "Seafood"]},
+    "spanish": {"label": "Spanish", "alternatives": ["Healthy", "Chinese", "Seafood"]},
+    "german": {"label": "German", "alternatives": ["Healthy", "North Indian", "Street Food"]},
+    "british": {"label": "British", "alternatives": ["Healthy", "Street Food", "Chinese"]},
+    "caribbean": {"label": "Caribbean", "alternatives": ["Street Food", "Healthy", "Seafood"]},
+    "african": {"label": "African", "alternatives": ["North Indian", "Street Food", "Healthy"]},
+    "peruvian": {"label": "Peruvian", "alternatives": ["Seafood", "Healthy", "Street Food"]},
+}
+
+
+def _cuisine_key(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").strip().lower())
+
+
+def unsupported_cuisine_info(cuisine: str) -> dict[str, Any]:
+    key = _cuisine_key(cuisine)
+    entry = UNSUPPORTED_CUISINE_ALTERNATIVES.get(key)
+    if entry is None:
+        for alias, candidate in UNSUPPORTED_CUISINE_ALTERNATIVES.items():
+            if re.search(rf"\b{re.escape(alias)}\b", key):
+                entry = candidate
+                break
+    alternatives = list(entry["alternatives"]) if entry else ["Chinese", "Healthy", "Street Food"]
+    label = entry["label"] if entry else (cuisine or "That").strip().title()
+    return {
+        "requested_cuisine": label,
+        "supported_cuisines": list(SUPPORTED_CUISINES),
+        "closest_alternatives": alternatives,
+    }
+
+
+def detect_unsupported_cuisine_request(text: str) -> dict[str, Any] | None:
+    lowered = _cuisine_key(text or "")
+    if not lowered:
+        return None
+    for alias in sorted(UNSUPPORTED_CUISINE_ALTERNATIVES, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(alias)}\b", lowered):
+            return unsupported_cuisine_info(alias)
+    return None
+
+
+def is_supported_cuisine_request(cuisine: str) -> bool:
+    key = _cuisine_key(cuisine)
+    if not key:
+        return True
+    return any(key in known.lower() or known.lower() in key for known in SUPPORTED_CUISINES)
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -113,6 +186,43 @@ _QUERY_STOPWORDS = {
 }
 
 
+def _singularize_exclusion_phrase(value: str) -> str:
+    normalized = re.sub(r"\s+", " ", value.strip().lower())
+    if not normalized:
+        return ""
+    words = normalized.split(" ")
+    last = words[-1]
+    if last.endswith("ies") and len(last) > 3:
+        last = last[:-3] + "y"
+    elif last.endswith("s") and len(last) > 3 and not last.endswith("ss"):
+        last = last[:-1]
+    words[-1] = last
+    return " ".join(words)
+
+
+def normalize_exclusion_terms(terms: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Normalize user/caller exclusion keywords ('pizzas' -> 'pizza') and dedupe."""
+    if not terms:
+        return []
+    result: list[str] = []
+    for raw in terms:
+        if not isinstance(raw, str):
+            continue
+        for piece in re.split(r"\s*(?:,|/|\bor\b|\band\b)\s*", raw.lower()):
+            term = re.sub(r"^(?:a|an|the|any|some)\s+", "", piece.strip())
+            term = _singularize_exclusion_phrase(term)
+            if term and term not in result:
+                result.append(term)
+    return result
+
+
+def matches_exclusions(text: str | None, exclusions: list[str]) -> bool:
+    if not text or not exclusions:
+        return False
+    haystack = _singularize_exclusion_phrase(text)
+    return any(term in haystack for term in exclusions)
+
+
 def _query_terms(query: str | None) -> list[str]:
     if not query:
         return []
@@ -153,8 +263,22 @@ async def search_restaurants(
     sort_by: SortBy = "relevance",
     limit: int = 10,
     offset: int = 0,
+    exclude_terms: list[str] | None = None,
 ) -> SearchOut:
     target_city = city or user.city
+    exclusions = normalize_exclusion_terms(exclude_terms)
+    if cuisine and not is_supported_cuisine_request(cuisine):
+        info = unsupported_cuisine_info(cuisine)
+        raise ApiError(
+            "CUISINE_NOT_AVAILABLE",
+            (
+                f"{info['requested_cuisine']} cuisine is not available. Supported cuisines: "
+                f"{', '.join(info['supported_cuisines'])}. Closest alternatives: "
+                f"{', '.join(info['closest_alternatives'])}."
+            ),
+            400,
+            details=info,
+        )
     restaurants = (
         (await session.execute(select(Restaurant).where(Restaurant.city == target_city)))
         .scalars()
@@ -172,6 +296,8 @@ async def search_restaurants(
             continue
         if min_rating is not None and float(restaurant.rating) < min_rating:
             continue
+        if exclusions and matches_exclusions(f"{restaurant.name} {restaurant.cuisine}", exclusions):
+            continue
 
         distance = haversine_km(float(user.lat), float(user.lng), float(restaurant.lat), float(restaurant.lng))
         travel = travel_minutes(distance)
@@ -181,13 +307,23 @@ async def search_restaurants(
 
         compatible = [dish for dish in grouped[restaurant.id] if check_dish(dish, user)[0]]
         filtered = compatible
+        if exclusions:
+            filtered = [dish for dish in filtered if not matches_exclusions(dish.name, exclusions)]
         if max_price is not None:
             filtered = [dish for dish in filtered if dish.price <= max_price]
         if min_spice_level is not None:
             filtered = [dish for dish in filtered if dish.spice_level >= min_spice_level]
         if veg:
             filtered = [dish for dish in filtered if dish.veg_type == "veg"]
-        if (max_price is not None or min_spice_level is not None or veg) and not filtered:
+        if max_eta_minutes is not None:
+            filtered = [dish for dish in filtered if dish.prep_minutes + travel <= max_eta_minutes]
+        if (
+            max_price is not None
+            or min_spice_level is not None
+            or veg
+            or max_eta_minutes is not None
+            or exclusions
+        ) and not filtered:
             continue
 
         score = 0
@@ -251,15 +387,19 @@ async def get_menu(
     veg_type: str | None = None,
     compatible_only: bool = False,
     limit: int = 100,
+    exclude_terms: list[str] | None = None,
 ) -> MenuOut:
     restaurant = await session.get(Restaurant, restaurant_id)
     if restaurant is None:
         raise ApiError("RESTAURANT_NOT_FOUND", f"Restaurant {restaurant_id} not found", 404)
 
+    exclusions = normalize_exclusion_terms(exclude_terms)
     dishes = (await session.execute(select(Dish).where(Dish.restaurant_id == restaurant_id))).scalars().all()
     if search:
         needle = search.lower().strip()
         dishes = [dish for dish in dishes if needle in dish.name.lower()]
+    if exclusions:
+        dishes = [dish for dish in dishes if not matches_exclusions(dish.name, exclusions)]
     if max_price is not None:
         dishes = [dish for dish in dishes if dish.price <= max_price]
     if min_spice_level is not None:

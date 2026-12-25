@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 from app.agent.loop import (
@@ -8,10 +10,8 @@ from app.agent.loop import (
     _finalize_tool_calls,
     _tool_schemas,
 )
+from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ToolCallDelta
-<<<<<<< Updated upstream
-from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
-=======
 from app.agent.yes_gate import (
     assistant_asks_cart_replace,
     explicitly_requests_cart_replace,
@@ -23,10 +23,14 @@ from app.agent.yes_gate import (
     is_modification_or_negative,
     wants_full_meal,
 )
->>>>>>> Stashed changes
 from app.config import settings
 from app.mcp.tools import TOOL_NAMES
-from app.services.catalog import _query_terms, haversine_km, travel_minutes
+from app.services.catalog import (
+    _query_terms,
+    detect_unsupported_cuisine_request,
+    haversine_km,
+    travel_minutes,
+)
 from app.services.orders import derive_status
 
 
@@ -94,8 +98,6 @@ def test_modification_or_negative_detection():
     assert not is_modification_or_negative("currently what is in my cart?")
 
 
-<<<<<<< Updated upstream
-=======
 def test_cart_replace_intent_guards():
     assert explicitly_requests_cart_replace("clear my cart and order from Dosa House 41")
     assert explicitly_requests_cart_replace("replace my cart with paneer butter masala")
@@ -222,7 +224,6 @@ def test_assistant_cart_replace_question_detection():
     assert not assistant_asks_cart_replace("Your cart currently has 1 item.")
 
 
->>>>>>> Stashed changes
 def test_gate_decision_rules():
     pending = {
         "type": "preview_confirmation",

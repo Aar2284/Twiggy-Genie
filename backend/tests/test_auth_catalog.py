@@ -129,6 +129,67 @@ async def test_expired_jwt_is_rejected(client: httpx.AsyncClient):
     assert response.headers.get("www-authenticate") == "Bearer"
 
 
+async def test_unknown_cuisine_returns_unavailable_with_alternatives(client: httpx.AsyncClient):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    response = await client.get("/api/restaurants", headers=headers, params={"cuisine": "Western"})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "CUISINE_NOT_AVAILABLE"
+    assert error["details"]["requested_cuisine"] == "Western"
+    assert error["details"]["supported_cuisines"] == [
+        "Biryani",
+        "Chinese",
+        "Desserts",
+        "Healthy",
+        "North Indian",
+        "Seafood",
+        "South Indian",
+        "Street Food",
+    ]
+    assert "Chinese" in error["details"]["closest_alternatives"]
+
+    ok = await client.get("/api/restaurants", headers=headers, params={"cuisine": "Chinese", "limit": 5})
+    assert ok.status_code == 200
+    assert ok.json()["total"] >= 1
+
+
+async def test_catalog_search_and_menu_exclusion_filter(client: httpx.AsyncClient):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Bengaluru")
+    response = await client.get(
+        "/api/restaurants",
+        headers=headers,
+        params={"exclude_terms": "dosa,pav bhaji", "limit": 50},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] >= 1
+    for card in body["restaurants"]:
+        assert "dosa" not in card["name"].lower()
+        for dish in card["matching_dishes"]:
+            assert "dosa" not in dish["name"].lower()
+            assert "pav bhaji" not in dish["name"].lower()
+
+    alias = await client.get(
+        "/api/restaurants",
+        headers=headers,
+        params={"exclude": "dosa", "limit": 50},
+    )
+    assert alias.status_code == 200
+    assert all(
+        "dosa" not in dish["name"].lower()
+        for card in alias.json()["restaurants"]
+        for dish in card["matching_dishes"]
+    )
+
+    menu = await client.get(
+        "/api/restaurants/R001/menu",
+        headers=headers,
+        params={"exclude_terms": "dosa"},
+    )
+    assert menu.status_code == 200
+    assert all("dosa" not in dish["name"].lower() for dish in menu.json()["dishes"])
+
+
 async def test_catalog_search_eta_menu_and_sanitization(client: httpx.AsyncClient):
     headers, _, _ = await new_eval_user(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=300)
 
@@ -151,6 +212,7 @@ async def test_catalog_search_eta_menu_and_sanitization(client: httpx.AsyncClien
             assert dish["is_compatible"] is True
             assert "peanut" not in dish["allergens"]
             assert dish["veg_type"] == "veg"
+            assert dish["eta_minutes"] <= 45
 
     closed = await client.get(
         "/api/restaurants", headers=headers, params={"open_now": False, "q": "Spice Junction 13"}

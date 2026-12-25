@@ -14,9 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ChatProvider, get_provider
-<<<<<<< Updated upstream
-from app.agent.yes_gate import gate_decision, is_explicit_yes, is_modification_or_negative
-=======
 from app.agent.yes_gate import (
     FULL_MEAL_EXCLUSION_TERMS,
     assistant_asks_cart_replace,
@@ -29,11 +26,10 @@ from app.agent.yes_gate import (
     is_modification_or_negative,
     wants_full_meal,
 )
->>>>>>> Stashed changes
 from app.config import settings
 from app.db import AsyncSessionLocal
 from app.mcp.tools import TOOL_DESCRIPTIONS, execute_tool
-from app.models import ChatSession, User
+from app.models import ChatSession, Dish, Restaurant, User
 from app.schemas.chat import ChatMessageOut  # noqa: F401  (kept for schema import parity)
 from app.schemas.common import ApiError
 from app.schemas.mcp_io import (
@@ -47,7 +43,9 @@ from app.schemas.mcp_io import (
     ViewCartInput,
 )
 from app.services import cart as cart_service
+from app.services import catalog as catalog_service
 from app.services.chat import finalize_turn, get_llm_history
+from app.services.guardrails import check_dish
 from app.services.sse import sse_event
 
 logger = logging.getLogger(__name__)
@@ -129,6 +127,59 @@ async def _fetch_cart_out(user_id: uuid.UUID) -> dict[str, Any] | None:
             return None
         cart = await cart_service.get_cart(session, user)
         return cart.model_dump(mode="json")
+
+
+async def _current_cart_summary(user_id: uuid.UUID) -> dict[str, Any]:
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, user_id)
+        if user is None:
+            return {"item_count": 0, "restaurant_id": None, "restaurant_name": None}
+        cart = await cart_service.get_cart(session, user)
+        return {
+            "item_count": cart.item_count,
+            "restaurant_id": cart.restaurant.id if cart.restaurant else None,
+            "restaurant_name": cart.restaurant.name if cart.restaurant else None,
+        }
+
+
+async def _dish_eta_for_user(user_id: uuid.UUID, dish_id: str) -> dict[str, Any] | None:
+    """Resolve a dish's arrival ETA (prep + travel). Returns None if it cannot be added anyway."""
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, user_id)
+        dish = await session.get(Dish, dish_id) if dish_id else None
+        if user is None or dish is None:
+            return None
+        restaurant = await session.get(Restaurant, dish.restaurant_id)
+        if restaurant is None or not restaurant.is_open:
+            return None
+        if not check_dish(dish, user)[0]:
+            return None
+        distance = catalog_service.haversine_km(
+            float(user.lat), float(user.lng), float(restaurant.lat), float(restaurant.lng)
+        )
+        travel = catalog_service.travel_minutes(distance)
+        return {
+            "dish_id": dish.id,
+            "dish_name": dish.name,
+            "restaurant_id": restaurant.id,
+            "restaurant_name": restaurant.name,
+            "restaurant_cuisine": restaurant.cuisine,
+            "eta_minutes": dish.prep_minutes + travel,
+        }
+
+
+async def _current_cart_eta_summary(user_id: uuid.UUID) -> dict[str, Any]:
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, user_id)
+        if user is None:
+            return {"item_count": 0, "eta_minutes": None, "restaurant_id": None, "restaurant_name": None}
+        cart = await cart_service.get_cart(session, user)
+        return {
+            "item_count": cart.item_count,
+            "eta_minutes": cart.eta_minutes if cart.item_count else None,
+            "restaurant_id": cart.restaurant.id if cart.restaurant else None,
+            "restaurant_name": cart.restaurant.name if cart.restaurant else None,
+        }
 
 
 def _accumulate_tool_call_deltas(
@@ -264,6 +315,12 @@ async def stream_chat_turn(
     """Run one chat turn and emit contract SSE events (meta, token, tool_call, tool_result, ...)."""
     started = time.monotonic()
     user_uuid = uuid.UUID(str(user_id))
+    requested_eta = extract_requested_max_eta_minutes(user_message)
+    raw_exclusions = extract_excluded_terms(user_message)
+    if wants_full_meal(user_message):
+        raw_exclusions = [*raw_exclusions, *FULL_MEAL_EXCLUSION_TERMS]
+    message_exclusions = catalog_service.normalize_exclusion_terms(raw_exclusions)
+    unsupported_cuisine = catalog_service.detect_unsupported_cuisine_request(user_message)
     session_uuid = uuid.UUID(str(session_id))
     assistant_uuid = uuid.UUID(str(assistant_message_id))
     _ = uuid.UUID(str(user_message_id))
@@ -291,6 +348,14 @@ async def stream_chat_turn(
                 )
                 return
             pending_action = chat_session.pending_action
+            if (
+                pending_action
+                and pending_action.get("type") == "cart_replace_confirmation"
+                and not is_explicit_yes(user_message)
+            ):
+                pending_action = None
+                chat_session.pending_action = None
+                await session.commit()
             if (
                 pending_action
                 and pending_action.get("type") == "preview_confirmation"
@@ -382,6 +447,22 @@ async def stream_chat_turn(
                 call_id = call["id"]
                 name = call["name"]
                 args = call["arguments"]
+                if name in ("search_restaurants", "get_menu") and not call["parse_error"]:
+                    if name == "search_restaurants" and requested_eta is not None:
+                        args = {**args, "max_eta_minutes": requested_eta}
+                    if message_exclusions:
+                        raw_model_exclusions = args.get("exclude_terms") or args.get("exclude") or []
+                        if isinstance(raw_model_exclusions, str):
+                            raw_model_exclusions = [raw_model_exclusions]
+                        elif not isinstance(raw_model_exclusions, list):
+                            raw_model_exclusions = []
+                        args = {
+                            **args,
+                            "exclude_terms": catalog_service.normalize_exclusion_terms(
+                                [*raw_model_exclusions, *message_exclusions]
+                            ),
+                        }
+                        args.pop("exclude", None)
 
                 if call["parse_error"]:
                     yield sse_event("tool_call", {"call_id": call_id, "name": name, "arguments": {}})
@@ -412,7 +493,8 @@ async def stream_chat_turn(
                     )
                     yield sse_event("clarification", {"question": question, "options": options})
                     clarification_question = question
-                    pending_action = {"type": "clarification"}
+                    if not (pending_action and pending_action.get("type") == "cart_replace_confirmation"):
+                        pending_action = {"type": "clarification"}
                     ended_with = "clarification"
                     stop_turn = True
                     break
@@ -445,20 +527,6 @@ async def stream_chat_turn(
                                     },
                                 },
                             }
-<<<<<<< Updated upstream
-                        elif name in ("search_restaurants", "get_menu"):
-                            if discovery_calls >= MAX_DISCOVERY_CALLS:
-                                result = {
-                                    "ok": False,
-                                    "error": {
-                                        "code": "EXPLORATION_LIMIT_REACHED",
-                                        "message": (
-                                            "Stop searching. Use the information you already have: add the best "
-                                            "compatible dish(es) to the cart with add_to_cart, then call preview_order."
-                                        ),
-                                        "details": {"discovery_calls": discovery_calls},
-                                    },
-=======
                         else:
                             blocked_error: dict[str, Any] | None = None
                             pending_dish_id = str(
@@ -497,18 +565,143 @@ async def stream_chat_turn(
                                         "or adding anything."
                                     ),
                                     "details": unsupported_cuisine,
->>>>>>> Stashed changes
                                 }
+                            if (
+                                blocked_error is None
+                                and name == "add_to_cart"
+                                and bool(args.get("replace_cart"))
+                                and not explicitly_requests_cart_replace(user_message)
+                                and not confirmed_cart_replace
+                            ):
+                                cart_summary = await _current_cart_summary(user_uuid)
+                                if cart_summary["item_count"] > 0:
+                                    pending_action = {
+                                        "type": "cart_replace_confirmation",
+                                        "dish_id": str(args.get("dish_id") or ""),
+                                        "quantity": args.get("quantity", 1),
+                                        "mode": str(args.get("mode") or "add"),
+                                        "cart_item_count": cart_summary["item_count"],
+                                        "current_restaurant_id": cart_summary["restaurant_id"],
+                                        "current_restaurant_name": cart_summary["restaurant_name"],
+                                    }
+                                    blocked_error = {
+                                        "code": "CART_REPLACE_REQUIRES_CONFIRMATION",
+                                        "message": (
+                                            "Your cart already has items. Do not replace it unless the user explicitly "
+                                            "asks to clear/replace the cart or switch restaurants. For additive "
+                                            "requests, call add_to_cart with replace_cart=false and mode='add' to keep "
+                                            "the existing items. If the dish is from another restaurant, explain that "
+                                            "the cart holds one restaurant at a time and ask before replacing. If the "
+                                            "original request was for an unavailable cuisine and you are offering this "
+                                            "dish as an alternative, explicitly say that cuisine is unavailable and label "
+                                            "the dish as an alternative before asking to clear/switch."
+                                        ),
+                                        "details": {
+                                            **cart_summary,
+                                            "additive_intent": is_additive_request(user_message),
+                                            "requires_explicit_confirmation": True,
+                                        },
+                                    }
+                            if (
+                                blocked_error is None
+                                and name == "add_to_cart"
+                                and args.get("mode") != "remove"
+                                and requested_eta is not None
+                            ):
+                                dish_eta = await _dish_eta_for_user(user_uuid, str(args.get("dish_id") or ""))
+                                if dish_eta is not None and dish_eta["eta_minutes"] > requested_eta:
+                                    blocked_error = {
+                                        "code": "ETA_CONSTRAINT_EXCEEDED",
+                                        "message": (
+                                            f"{dish_eta['dish_name']} arrives in {dish_eta['eta_minutes']} minutes, "
+                                            f"which exceeds the user's requested limit of {requested_eta} minutes. "
+                                            "Do not add it silently. Choose a compatible dish whose eta_minutes is "
+                                            f"<= {requested_eta}; if none exists, tell the user there is no match "
+                                            "within that time and ask whether to relax the ETA."
+                                        ),
+                                        "details": {
+                                            **dish_eta,
+                                            "requested_max_eta_minutes": requested_eta,
+                                        },
+                                    }
+                            if (
+                                blocked_error is None
+                                and name == "add_to_cart"
+                                and args.get("mode") != "remove"
+                                and message_exclusions
+                            ):
+                                dish_meta = await _dish_eta_for_user(user_uuid, str(args.get("dish_id") or ""))
+                                if dish_meta is not None and catalog_service.matches_exclusions(
+                                    " ".join(
+                                        [
+                                            str(dish_meta["dish_name"]),
+                                            str(dish_meta["restaurant_name"]),
+                                            str(dish_meta["restaurant_cuisine"]),
+                                        ]
+                                    ),
+                                    message_exclusions,
+                                ):
+                                    blocked_error = {
+                                        "code": "EXCLUSION_VIOLATION",
+                                        "message": (
+                                            f"{dish_meta['dish_name']} matches the user's negative constraint "
+                                            f"(excluded: {', '.join(message_exclusions)}). Do not add it or silently "
+                                            "substitute another excluded item. Choose a compatible dish that does not "
+                                            "match the exclusions; if none exists, tell the user there is no match "
+                                            "and ask whether they want to relax a constraint."
+                                        ),
+                                        "details": {
+                                            "dish_id": dish_meta["dish_id"],
+                                            "dish_name": dish_meta["dish_name"],
+                                            "restaurant_id": dish_meta["restaurant_id"],
+                                            "restaurant_name": dish_meta["restaurant_name"],
+                                            "excluded_terms": message_exclusions,
+                                        },
+                                    }
+                            if blocked_error is None and name == "preview_order" and requested_eta is not None:
+                                cart_eta = await _current_cart_eta_summary(user_uuid)
+                                if (
+                                    cart_eta["item_count"] > 0
+                                    and cart_eta["eta_minutes"] is not None
+                                    and cart_eta["eta_minutes"] > requested_eta
+                                ):
+                                    blocked_error = {
+                                        "code": "ETA_CONSTRAINT_EXCEEDED",
+                                        "message": (
+                                            f"The cart arrives in {cart_eta['eta_minutes']} minutes, which exceeds "
+                                            f"the user's requested limit of {requested_eta} minutes. Do not preview or "
+                                            "place it as-is. Replace slower items with dishes that fit the ETA; if none "
+                                            "exist, tell the user there is no match within that time and ask whether to "
+                                            "relax the ETA."
+                                        ),
+                                        "details": {
+                                            **cart_eta,
+                                            "requested_max_eta_minutes": requested_eta,
+                                        },
+                                    }
+                            if blocked_error is not None:
+                                result = {"ok": False, "error": blocked_error}
+                            elif name in ("search_restaurants", "get_menu"):
+                                if discovery_calls >= MAX_DISCOVERY_CALLS:
+                                    result = {
+                                        "ok": False,
+                                        "error": {
+                                            "code": "EXPLORATION_LIMIT_REACHED",
+                                            "message": (
+                                                "Stop searching. Use the information you already have: add the best "
+                                                "compatible dish(es) to the cart with add_to_cart, then call preview_order."
+                                            ),
+                                            "details": {"discovery_calls": discovery_calls},
+                                        },
+                                    }
+                                else:
+                                    discovery_calls += 1
+                                    result = await _execute_agent_tool(user_uuid, name, args)
                             else:
-                                discovery_calls += 1
                                 result = await _execute_agent_tool(user_uuid, name, args)
-                        else:
-                            result = await _execute_agent_tool(user_uuid, name, args)
                     duration_ms = int((time.monotonic() - tool_started) * 1000)
 
                 ok = bool(result.get("ok"))
-<<<<<<< Updated upstream
-=======
                 if (
                     ok
                     and pending_action
@@ -522,7 +715,6 @@ async def stream_chat_turn(
                 ):
                     pending_action = None
                     pending_for_gate = None
->>>>>>> Stashed changes
                 yield sse_event(
                     "tool_result",
                     {
