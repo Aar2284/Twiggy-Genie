@@ -11,6 +11,8 @@ import {
 import { api } from '../api'
 import type {
   ChatMessage,
+  ChatSession,
+  ChatSessionSummary,
   Order,
   PendingAction,
   Preview,
@@ -95,6 +97,10 @@ export type ChatThreadItem =
 
 export interface ChatContextValue {
   sessionId: string | null
+  sessions: ChatSessionSummary[]
+  sessionsLoading: boolean
+  sessionsError: string | null
+  deletingSessionId: string | null
   thread: ChatThreadItem[]
   pendingAction: PendingAction
   streaming: boolean
@@ -105,6 +111,9 @@ export interface ChatContextValue {
   stopStreaming: () => void
   retryLastMessage: () => void
   resetChat: () => void
+  switchSession: (sessionId: string) => Promise<void>
+  deleteSession: (sessionId: string) => Promise<void>
+  refreshSessions: () => Promise<void>
   cancelOrder: (orderId: string) => Promise<void>
   cancellingOrderId: string | null
   invalidatePreview: () => void
@@ -165,10 +174,57 @@ function errorCodeFromResult(result: unknown): string | undefined {
   return undefined
 }
 
+async function buildThreadForSession(
+  detail: ChatSession,
+  userAddress: string | undefined,
+): Promise<ChatThreadItem[]> {
+  const restoredThread: ChatThreadItem[] = detail.messages.map(messageItemFromSession)
+  if (detail.pending_action?.type === 'preview_confirmation') {
+    try {
+      const cart = await api.getCart()
+      if (cart.restaurant && cart.items.length > 0) {
+        const pending = detail.pending_action
+        const preview: Preview = {
+          confirmation_id: pending.confirmation_id,
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+          expires_in_seconds: 600,
+          restaurant: cart.restaurant,
+          items: cart.items,
+          item_count: cart.item_count,
+          subtotal: cart.subtotal,
+          delivery_fee: cart.delivery_fee,
+          total: pending.total ?? cart.total,
+          prep_minutes: cart.prep_minutes,
+          travel_minutes: cart.travel_minutes,
+          eta_minutes: cart.eta_minutes ?? cart.prep_minutes + cart.travel_minutes,
+          requires_extra_confirmation: pending.requires_extra_confirmation,
+          over_budget_threshold: 2000,
+          delivery_address: userAddress ?? 'your saved address',
+          warnings: cart.warnings,
+        }
+        restoredThread.push({
+          kind: 'preview',
+          id: `preview-${preview.confirmation_id}`,
+          confirmationId: preview.confirmation_id,
+          preview,
+          superseded: false,
+        })
+      }
+    } catch {
+      // Cart may have changed or expired; user can ask Genie to preview again.
+    }
+  }
+  return restoredThread
+}
+
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const { setCart, refresh: refreshCart } = useCart()
   const [sessionId, setSessionId] = useState<string | null>(null)
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(false)
+  const [sessionsError, setSessionsError] = useState<string | null>(null)
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null)
   const [thread, setThread] = useState<ChatThreadItem[]>([])
   const [pendingAction, setPendingAction] = useState<PendingAction>(null)
   const [streaming, setStreaming] = useState(false)
@@ -182,7 +238,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const statusByOrderRef = useRef<Record<string, Order['status']>>({})
   const trackControllersRef = useRef<Map<string, AbortController>>(new Map())
   const stalePreviewRef = useRef(false)
+  const sessionLoadSeqRef = useRef(0)
   const userId = user?.id ?? null
+  const userAddress = user?.address
 
   const applyOrderToThread = useCallback((order: Order) => {
     const previousStatus = statusByOrderRef.current[order.id]
@@ -295,18 +353,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [applyOrderToThread],
   )
 
+  const refreshSessions = useCallback(async () => {
+    setSessionsError(null)
+    try {
+      const response = await api.listChatSessions()
+      setSessions(response.sessions)
+    } catch {
+      setSessionsError('Could not load conversation history.')
+    }
+  }, [])
+
   useEffect(() => {
     abortRef.current?.abort()
     abortOrderStreams()
     abortingRef.current = false
     statusByOrderRef.current = {}
     stalePreviewRef.current = false
+    sessionLoadSeqRef.current += 1
     setStreaming(false)
     setStreamError(null)
     setFailedMessage(null)
     setPendingAction(null)
     setSessionId(null)
     setThread([])
+    setSessions([])
+    setSessionsError(null)
+    setSessionsLoading(false)
 
     if (!userId) {
       initializedUserIdRef.current = null
@@ -317,59 +389,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false
     setLoadingHistory(true)
+    setSessionsLoading(true)
     void (async () => {
       try {
-        const sessions = await api.listChatSessions()
+        const response = await api.listChatSessions()
         if (cancelled) return
-        const latest = sessions.sessions[0]
+        setSessions(response.sessions)
+        const latest = response.sessions[0]
         if (latest) {
           const detail = await api.getChatSession(latest.session_id)
           if (cancelled) return
-          const restoredThread: ChatThreadItem[] = detail.messages.map(messageItemFromSession)
-          if (detail.pending_action?.type === 'preview_confirmation') {
-            try {
-              const cart = await api.getCart()
-              if (!cancelled && cart.restaurant && cart.items.length > 0) {
-                const pending = detail.pending_action
-                const preview: Preview = {
-                  confirmation_id: pending.confirmation_id,
-                  expires_at: new Date(Date.now() + 600_000).toISOString(),
-                  expires_in_seconds: 600,
-                  restaurant: cart.restaurant,
-                  items: cart.items,
-                  item_count: cart.item_count,
-                  subtotal: cart.subtotal,
-                  delivery_fee: cart.delivery_fee,
-                  total: pending.total ?? cart.total,
-                  prep_minutes: cart.prep_minutes,
-                  travel_minutes: cart.travel_minutes,
-                  eta_minutes: cart.eta_minutes ?? cart.prep_minutes + cart.travel_minutes,
-                  requires_extra_confirmation: pending.requires_extra_confirmation,
-                  over_budget_threshold: 2000,
-                  delivery_address: user?.address ?? 'your saved address',
-                  warnings: cart.warnings,
-                }
-                restoredThread.push({
-                  kind: 'preview',
-                  id: `preview-${preview.confirmation_id}`,
-                  confirmationId: preview.confirmation_id,
-                  preview,
-                  superseded: false,
-                })
-              }
-            } catch {
-              // Cart may have changed or expired; user can ask Genie to preview again.
-            }
-          }
+          const restoredThread = await buildThreadForSession(detail, userAddress)
           if (cancelled) return
           setSessionId(detail.session_id)
           setThread(restoredThread)
           setPendingAction(detail.pending_action)
         }
       } catch {
-        // A missing history should never block a fresh chat.
+        if (!cancelled) setSessionsError('Could not load conversation history.')
       } finally {
-        if (!cancelled) setLoadingHistory(false)
+        if (!cancelled) {
+          setLoadingHistory(false)
+          setSessionsLoading(false)
+        }
       }
     })()
 
@@ -585,9 +627,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         updateAssistant((item) => ({ ...item, streaming: false }))
         setStreaming(false)
         abortRef.current = null
+        void refreshSessions()
       }
     },
-    [sessionId, streaming, setCart, refreshCart, trackOrder],
+    [sessionId, streaming, setCart, refreshCart, trackOrder, refreshSessions],
   )
 
   const stopStreaming = useCallback(() => {
@@ -613,7 +656,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         {
           kind: 'notice',
           id: nextLocalId('notice'),
-          message: 'Cart changed — ask Genie to preview again.',
+          message: 'Cart changed - ask Genie to preview again.',
         },
       ]
     })
@@ -621,6 +664,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const resetChat = useCallback(() => {
+    sessionLoadSeqRef.current += 1
     abortingRef.current = true
     abortRef.current?.abort()
     abortRef.current = null
@@ -628,6 +672,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     statusByOrderRef.current = {}
     stalePreviewRef.current = false
     setStreaming(false)
+    setLoadingHistory(false)
     setSessionId(null)
     setThread([])
     setPendingAction(null)
@@ -636,9 +681,85 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setCancellingOrderId(null)
   }, [abortOrderStreams])
 
+  const switchSession = useCallback(
+    async (targetSessionId: string) => {
+      if (!targetSessionId || targetSessionId === sessionId || streaming) return
+      const requestSeq = ++sessionLoadSeqRef.current
+      abortRef.current?.abort()
+      abortRef.current = null
+      abortOrderStreams()
+      abortingRef.current = false
+      statusByOrderRef.current = {}
+      stalePreviewRef.current = false
+      setStreaming(false)
+      setStreamError(null)
+      setFailedMessage(null)
+      setCancellingOrderId(null)
+      setPendingAction(null)
+      setLoadingHistory(true)
+
+      try {
+        const detail = await api.getChatSession(targetSessionId)
+        const restoredThread = await buildThreadForSession(detail, userAddress)
+        if (requestSeq !== sessionLoadSeqRef.current) return
+        setSessionId(detail.session_id)
+        setThread(restoredThread)
+        setPendingAction(detail.pending_action)
+      } catch (error) {
+        if (requestSeq !== sessionLoadSeqRef.current) return
+        setStreamError(
+          error instanceof Error ? error.message : 'Could not load that conversation.',
+        )
+      } finally {
+        if (requestSeq === sessionLoadSeqRef.current) setLoadingHistory(false)
+      }
+    },
+    [abortOrderStreams, sessionId, streaming, userAddress],
+  )
+
+  const deleteSession = useCallback(
+    async (targetSessionId: string) => {
+      if (!targetSessionId || deletingSessionId) return
+      setDeletingSessionId(targetSessionId)
+      setSessionsError(null)
+      try {
+        await api.deleteChatSession(targetSessionId)
+        setSessions((prev) => prev.filter((session) => session.session_id !== targetSessionId))
+        if (targetSessionId === sessionId) {
+          sessionLoadSeqRef.current += 1
+          abortingRef.current = true
+          abortRef.current?.abort()
+          abortRef.current = null
+          abortOrderStreams()
+          statusByOrderRef.current = {}
+          stalePreviewRef.current = false
+          setStreaming(false)
+          setLoadingHistory(false)
+          setSessionId(null)
+          setThread([])
+          setPendingAction(null)
+          setStreamError(null)
+          setFailedMessage(null)
+          setCancellingOrderId(null)
+        }
+      } catch (error) {
+        setSessionsError(
+          error instanceof Error ? error.message : 'Could not delete that conversation.',
+        )
+      } finally {
+        setDeletingSessionId(null)
+      }
+    },
+    [abortOrderStreams, deletingSessionId, sessionId],
+  )
+
   const value = useMemo<ChatContextValue>(
     () => ({
       sessionId,
+      sessions,
+      sessionsLoading,
+      sessionsError,
+      deletingSessionId,
       thread,
       pendingAction,
       streaming,
@@ -649,12 +770,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stopStreaming,
       retryLastMessage,
       resetChat,
+      switchSession,
+      deleteSession,
+      refreshSessions,
       cancelOrder,
       cancellingOrderId,
       invalidatePreview,
     }),
     [
       sessionId,
+      sessions,
+      sessionsLoading,
+      sessionsError,
+      deletingSessionId,
       thread,
       pendingAction,
       streaming,
@@ -665,6 +793,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stopStreaming,
       retryLastMessage,
       resetChat,
+      switchSession,
+      deleteSession,
+      refreshSessions,
       cancelOrder,
       cancellingOrderId,
       invalidatePreview,

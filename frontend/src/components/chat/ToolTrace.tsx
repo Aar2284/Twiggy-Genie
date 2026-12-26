@@ -21,7 +21,6 @@ export default function ToolTrace({ entries }: { entries: ToolTraceEntry[] }) {
       {entries.map((entry) => {
         const statusClass =
           entry.status === 'error' ? 'error' : entry.status === 'running' ? 'running' : 'ok'
-        const argsPreview = JSON.stringify(entry.arguments)
         return (
           <details key={entry.callId} className={`tool-entry ${statusClass}`} open={entry.status === 'error'}>
             <summary>
@@ -31,8 +30,10 @@ export default function ToolTrace({ entries }: { entries: ToolTraceEntry[] }) {
               <span className="tool-name">{displayName(entry.name)}</span>
               {entry.durationMs !== undefined && <span className="tool-duration">{entry.durationMs} ms</span>}
               {entry.errorCode && <span className="tool-error-code">{entry.errorCode}</span>}
-              <span className="tool-args-preview">
-                {argsPreview.length > 52 ? `${argsPreview.slice(0, 52)}…` : argsPreview}
+              <span className="tool-chevron" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+                  <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </span>
             </summary>
             <div className="tool-detail">

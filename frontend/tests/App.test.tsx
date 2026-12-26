@@ -160,7 +160,78 @@ describe('auth and chat confirmation gate', () => {
     )
 
     fireEvent.click(screen.getByLabelText('Increase Mysore Masala Dosa quantity'))
-    await screen.findByText('Cart changed — ask Genie to preview again.', {}, { timeout: 6000 })
+    await screen.findByText('Cart changed - ask Genie to preview again.', {}, { timeout: 6000 })
     expect(screen.queryByRole('button', { name: 'Yes, place order' })).toBeNull()
+  })
+
+  it('opens conversation history, switches sessions, and deletes a session', async () => {
+    const secondId = 's0000000-0000-4000-8000-000000000002'
+    const secondSummary = {
+      ...mockChatSessionSummary,
+      session_id: secondId,
+      title: 'Paneer dinner',
+      updated_at: '2026-12-22T10:00:00.000Z',
+    }
+    const secondSession = {
+      ...mockChatSession,
+      session_id: secondId,
+      title: secondSummary.title,
+      messages: [
+        {
+          ...mockChatSession.messages[0],
+          id: 'm0000000-0000-4000-8000-000000000099',
+          content: 'Second conversation hello',
+        },
+      ],
+    }
+    vi.spyOn(api, 'listChatSessions').mockResolvedValue({
+      sessions: [mockChatSessionSummary, secondSummary],
+    })
+    const getSessionSpy = vi.spyOn(api, 'getChatSession').mockImplementation(async (sessionId) =>
+      sessionId === secondId ? secondSession : mockChatSession,
+    )
+    const deleteSpy = vi.spyOn(api, 'deleteChatSession').mockResolvedValue({ deleted: true })
+
+    await renderAuthenticatedChat()
+    fireEvent.click(screen.getByRole('button', { name: /Conversation history/ }))
+    expect(await screen.findByText('Paneer dinner')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('Paneer dinner'))
+    await waitFor(() => expect(getSessionSpy).toHaveBeenCalledWith(secondId))
+    await screen.findByText('Second conversation hello')
+
+    fireEvent.click(screen.getByRole('button', { name: /Conversation history/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Paneer dinner' }))
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(secondId))
+    await waitFor(() => expect(screen.queryByText('Paneer dinner')).toBeNull())
+  })
+
+  it('shows Jump to latest when scrolled up and scrolls back to the newest message', async () => {
+    await renderAuthenticatedChat()
+    const scroll = document.querySelector('.thread-scroll') as HTMLDivElement
+    Object.defineProperty(scroll, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scroll, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(scroll, 'scrollTo', {
+      value: vi.fn((options: ScrollToOptions) => {
+        scroll.scrollTop = options.top ?? scroll.scrollHeight
+      }),
+      configurable: true,
+    })
+
+    scroll.scrollTop = 100
+    fireEvent.scroll(scroll)
+    const jump = await screen.findByRole('button', { name: /Jump to latest/ })
+
+    scroll.scrollTop = 790
+    fireEvent.scroll(scroll)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Jump to latest/ })).toBeNull(),
+    )
+
+    scroll.scrollTop = 100
+    fireEvent.scroll(scroll)
+    fireEvent.click(await screen.findByRole('button', { name: /Jump to latest/ }))
+    await waitFor(() => expect(scroll.scrollTop).toBe(1200))
+    expect(jump).toBeTruthy()
   })
 })
