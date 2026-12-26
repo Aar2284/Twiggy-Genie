@@ -86,6 +86,21 @@ export interface NoticeThreadItem {
   message: string
 }
 
+export const GUARDRAIL_ERROR_CODES = new Set([
+  'CUISINE_NOT_AVAILABLE',
+  'EXCLUSION_VIOLATION',
+  'ETA_CONSTRAINT_EXCEEDED',
+  'CART_REPLACE_REQUIRES_CONFIRMATION',
+])
+
+export interface GuardrailThreadItem {
+  kind: 'guardrail'
+  id: string
+  code: string
+  message: string
+  details: Record<string, unknown>
+}
+
 export type ChatThreadItem =
   | MessageThreadItem
   | ClarificationThreadItem
@@ -94,6 +109,7 @@ export type ChatThreadItem =
   | ErrorThreadItem
   | OrderStatusThreadItem
   | NoticeThreadItem
+  | GuardrailThreadItem
 
 export interface ChatContextValue {
   sessionId: string | null
@@ -172,6 +188,29 @@ function errorCodeFromResult(result: unknown): string | undefined {
     return typeof code === 'string' ? code : undefined
   }
   return undefined
+}
+
+function guardrailFromResult(
+  result: unknown,
+  callId: string,
+): GuardrailThreadItem | null {
+  if (!result || typeof result !== 'object') return null
+  const error = (result as { error?: unknown }).error
+  if (!error || typeof error !== 'object') return null
+  const code = (error as { code?: unknown }).code
+  if (typeof code !== 'string' || !GUARDRAIL_ERROR_CODES.has(code)) return null
+  const message = (error as { message?: unknown }).message
+  const details = (error as { details?: unknown }).details
+  return {
+    kind: 'guardrail',
+    id: `guardrail-${callId}`,
+    code,
+    message: typeof message === 'string' ? message : '',
+    details:
+      details && typeof details === 'object' && !Array.isArray(details)
+        ? (details as Record<string, unknown>)
+        : {},
+  }
 }
 
 async function buildThreadForSession(
@@ -492,7 +531,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                   ],
                 }))
                 break
-              case 'tool_result':
+              case 'tool_result': {
                 updateAssistant((item) => ({
                   ...item,
                   toolCalls: item.toolCalls.map((trace) =>
@@ -508,7 +547,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                       : trace,
                   ),
                 }))
+                const guardrail = guardrailFromResult(event.data.result, event.data.call_id)
+                if (guardrail) {
+                  setThread((prev) =>
+                    prev.some((item) => item.kind === 'guardrail' && item.id === guardrail.id)
+                      ? prev
+                      : [...prev, guardrail],
+                  )
+                }
                 break
+              }
               case 'cart':
                 setCart(event.data)
                 break

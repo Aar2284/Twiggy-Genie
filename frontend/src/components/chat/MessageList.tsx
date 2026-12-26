@@ -1,6 +1,7 @@
 import { useChat } from '../../state/ChatContext'
 import ErrorBanner from '../ui/ErrorBanner'
 import ClarificationCard from './ClarificationCard'
+import GuardrailCard from './GuardrailCard'
 import MessageBubble from './MessageBubble'
 import OrderCard from './OrderCard'
 import OrderStatusBubble from './OrderStatusBubble'
@@ -110,6 +111,15 @@ export default function MessageList() {
               <div key={item.id} className="notice-bubble" role="status">
                 {item.message}
               </div>
+            )
+          case 'guardrail':
+            return (
+              <GuardrailCard
+                key={item.id}
+                item={item}
+                onAction={(text) => void sendMessage(text)}
+                disabled={streaming}
+              />
             )
           case 'error':
             return <ErrorBanner key={item.id} message={item.code ? `${item.code}: ${item.message}` : item.message} />
