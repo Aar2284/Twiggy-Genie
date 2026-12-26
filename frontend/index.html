@@ -13,6 +13,17 @@
     />
     <meta name="description" content="Twiggy Genie — AI food ordering assistant" />
     <title>Twiggy Genie</title>
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('twiggy_theme')
+          if (!theme) {
+            theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+          }
+          document.documentElement.dataset.theme = theme
+        } catch (error) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

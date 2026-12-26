@@ -1,5 +1,6 @@
 import { Link, NavLink } from 'react-router-dom'
 import { useAuth } from '../state/AuthContext'
+import ThemeToggle from './ui/ThemeToggle'
 
 export default function Header() {
   const { user, logout } = useAuth()
@@ -48,6 +49,7 @@ export default function Header() {
         </NavLink>
       </nav>
       <div className="header-user">
+        <ThemeToggle />
         {user?.name && (
           <span className="user-chip">
             <span className="user-avatar" aria-hidden="true">{initial}</span>

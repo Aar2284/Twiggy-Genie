@@ -11,6 +11,7 @@ import OrdersPage from './components/orders/OrdersPage'
 import { AuthProvider } from './state/AuthContext'
 import { CartProvider } from './state/CartContext'
 import { ChatProvider } from './state/ChatContext'
+import { ThemeProvider } from './state/ThemeContext'
 
 function App() {
   if (missingApiBaseUrl) {
@@ -22,10 +23,11 @@ function App() {
   }
 
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <CartProvider>
-          <ChatProvider>
+    <ThemeProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <CartProvider>
+            <ChatProvider>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
@@ -38,11 +40,12 @@ function App() {
               </Route>
               <Route path="/" element={<Navigate to="/chat" replace />} />
               <Route path="*" element={<Navigate to="/chat" replace />} />
-            </Routes>
-          </ChatProvider>
-        </CartProvider>
-      </AuthProvider>
-    </BrowserRouter>
+              </Routes>
+            </ChatProvider>
+          </CartProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   )
 }
 
