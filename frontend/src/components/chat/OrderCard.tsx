@@ -62,7 +62,8 @@ export default function OrderCard({ order, onCancel, cancelling = false }: Order
             onClick={() => onCancel(order.id)}
             disabled={cancelling}
           >
-            {cancelling ? 'Cancelling…' : 'Cancel order'}
+            {cancelling && <span className="btn-spinner" aria-hidden="true" />}
+            {cancelling ? 'Cancelling?' : 'Cancel order'}
           </button>
         </div>
       )}

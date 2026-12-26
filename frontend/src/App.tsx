@@ -12,6 +12,7 @@ import { AuthProvider } from './state/AuthContext'
 import { CartProvider } from './state/CartContext'
 import { ChatProvider } from './state/ChatContext'
 import { ThemeProvider } from './state/ThemeContext'
+import { ToastProvider } from './state/ToastContext'
 
 function App() {
   if (missingApiBaseUrl) {
@@ -24,11 +25,12 @@ function App() {
 
   return (
     <ThemeProvider>
-      <BrowserRouter>
-        <AuthProvider>
-          <CartProvider>
-            <ChatProvider>
-            <Routes>
+      <ToastProvider>
+        <BrowserRouter>
+          <AuthProvider>
+            <CartProvider>
+              <ChatProvider>
+              <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
               <Route element={<ProtectedRoute />}>
@@ -41,10 +43,11 @@ function App() {
               <Route path="/" element={<Navigate to="/chat" replace />} />
               <Route path="*" element={<Navigate to="/chat" replace />} />
               </Routes>
-            </ChatProvider>
-          </CartProvider>
-        </AuthProvider>
-      </BrowserRouter>
+              </ChatProvider>
+            </CartProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </ToastProvider>
     </ThemeProvider>
   )
 }

@@ -20,6 +20,7 @@ import type {
 } from '../types/contract'
 import { useAuth } from './AuthContext'
 import { useCart } from './CartContext'
+import { useToast } from './ToastContext'
 
 export type ToolTraceStatus = 'running' | 'ok' | 'error'
 
@@ -259,6 +260,7 @@ async function buildThreadForSession(
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const { setCart, refresh: refreshCart } = useCart()
+  const { pushToast } = useToast()
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
@@ -308,7 +310,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       return next
     })
-  }, [])
+    if (previousStatus !== undefined && previousStatus !== order.status) {
+      pushToast(
+        `${order.restaurant.name} order is now ${order.status.replace(/_/g, ' ')}`,
+        order.status === 'CANCELLED' ? 'info' : 'success',
+      )
+    }
+  }, [pushToast])
 
   const trackOrder = useCallback(
     async (orderId: string) => {
@@ -617,6 +625,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                   { kind: 'order', id: `order-${order.id}`, order },
                 ])
                 setPendingAction(null)
+                pushToast(`Order placed at ${order.restaurant.name}`, 'success')
                 void refreshCart()
                 void trackOrder(order.id)
                 break
@@ -678,7 +687,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         void refreshSessions()
       }
     },
-    [sessionId, streaming, setCart, refreshCart, trackOrder, refreshSessions],
+    [sessionId, streaming, setCart, refreshCart, trackOrder, refreshSessions, pushToast],
   )
 
   const stopStreaming = useCallback(() => {

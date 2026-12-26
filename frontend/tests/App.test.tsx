@@ -234,4 +234,17 @@ describe('auth and chat confirmation gate', () => {
     await waitFor(() => expect(scroll.scrollTop).toBe(1200))
     expect(jump).toBeTruthy()
   })
+
+  it('provides a skip link, locks scroll for drawers, and returns focus on Escape', async () => {
+    await renderAuthenticatedChat()
+    expect(screen.getByRole('link', { name: 'Skip to main content' })).toBeTruthy()
+
+    const cartButton = screen.getByRole('button', { name: /^Cart/ })
+    fireEvent.click(cartButton)
+    await waitFor(() => expect(document.body.style.overflow).toBe('hidden'))
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(document.body.style.overflow).not.toBe('hidden'))
+    await waitFor(() => expect(document.activeElement).toBe(cartButton))
+  })
 })

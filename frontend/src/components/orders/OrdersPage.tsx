@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api'
 import { ApiError } from '../../api/http'
+import { useToast } from '../../state/ToastContext'
 import type { Order } from '../../types/contract'
 import ErrorBanner from '../ui/ErrorBanner'
 import Skeleton from '../ui/Skeleton'
 import OrderCard from '../chat/OrderCard'
+
+type OrderFilter = 'all' | 'active' | 'delivered' | 'cancelled'
+
+const FILTERS: Array<{ value: OrderFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'cancelled', label: 'Cancelled' },
+]
 
 function rupees(value: number): string {
   return `₹${value.toLocaleString('en-IN')}`
@@ -43,12 +53,16 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export default function OrdersPage() {
+  const { pushToast } = useToast()
   const [orders, setOrders] = useState<Order[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [statusFilter, setStatusFilter] = useState<OrderFilter>('all')
+  const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const streamControllerRef = useRef<AbortController | null>(null)
+  const lastStatusRef = useRef<Record<string, Order['status']>>({})
 
   const loadOrders = useCallback(async () => {
     setLoading(true)
@@ -56,6 +70,9 @@ export default function OrdersPage() {
     try {
       const response = await api.listOrders({ limit: 50 })
       setOrders(response.orders)
+      lastStatusRef.current = Object.fromEntries(
+        response.orders.map((order) => [order.id, order.status]),
+      )
       setSelectedId((current) => {
         if (current && response.orders.some((order) => order.id === current)) return current
         return response.orders[0]?.id ?? null
@@ -71,8 +88,45 @@ export default function OrdersPage() {
     void loadOrders()
   }, [loadOrders])
 
-  const selectedOrder = orders.find((order) => order.id === selectedId) ?? null
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      const matchesFilter =
+        statusFilter === 'all' ||
+        (statusFilter === 'active' && !isTerminal(order)) ||
+        (statusFilter === 'delivered' && order.status === 'DELIVERED') ||
+        (statusFilter === 'cancelled' && order.status === 'CANCELLED')
+      if (!matchesFilter) return false
+      if (!normalizedQuery) return true
+      return (
+        order.id.toLowerCase().includes(normalizedQuery) ||
+        order.restaurant.name.toLowerCase().includes(normalizedQuery) ||
+        order.items.some((item) => item.name.toLowerCase().includes(normalizedQuery))
+      )
+    })
+  }, [orders, statusFilter, normalizedQuery])
+
+  const selectedOrder = filteredOrders.find((order) => order.id === selectedId) ?? null
   const selectedIsTerminal = selectedOrder ? isTerminal(selectedOrder) : true
+
+  useEffect(() => {
+    if (filteredOrders.length === 0) {
+      if (selectedId !== null) setSelectedId(null)
+      return
+    }
+    if (!selectedId || !filteredOrders.some((order) => order.id === selectedId)) {
+      setSelectedId(filteredOrders[0].id)
+    }
+  }, [filteredOrders, selectedId])
+
+  const summary = useMemo(
+    () => ({
+      orders: filteredOrders.length,
+      items: filteredOrders.reduce((total, order) => total + order.item_count, 0),
+      value: filteredOrders.reduce((total, order) => total + order.total, 0),
+    }),
+    [filteredOrders],
+  )
 
   useEffect(() => {
     streamControllerRef.current?.abort()
@@ -86,6 +140,14 @@ export default function OrdersPage() {
 
     const updateOrder = (updated: Order) => {
       if (cancelled) return
+      const previousStatus = lastStatusRef.current[updated.id]
+      if (previousStatus && previousStatus !== updated.status) {
+        pushToast(
+          `${updated.restaurant.name} order is now ${updated.status.replace(/_/g, ' ')}`,
+          updated.status === 'CANCELLED' ? 'info' : 'success',
+        )
+      }
+      lastStatusRef.current[updated.id] = updated.status
       setOrders((prev) =>
         prev.some((order) => order.id === updated.id)
           ? prev.map((order) => (order.id === updated.id ? updated : order))
@@ -139,7 +201,7 @@ export default function OrdersPage() {
       cancelled = true
       controller.abort()
     }
-  }, [selectedId, selectedIsTerminal])
+  }, [selectedId, selectedIsTerminal, pushToast])
 
   useEffect(
     () => () => {
@@ -153,12 +215,21 @@ export default function OrdersPage() {
     setError(null)
     try {
       const cancelled = await api.cancelOrder(orderId)
+      lastStatusRef.current[orderId] = cancelled.status
       setOrders((prev) => prev.map((order) => (order.id === orderId ? cancelled : order)))
+      pushToast(`${cancelled.restaurant.name} order cancelled`, 'info')
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : 'Could not cancel the order.')
+      const message = err instanceof ApiError ? `${err.code}: ${err.message}` : 'Could not cancel the order.'
+      setError(message)
+      pushToast(message, 'error')
     } finally {
       setCancellingId(null)
     }
+  }
+
+  const clearFilters = () => {
+    setStatusFilter('all')
+    setQuery('')
   }
 
   if (loading) {
@@ -189,6 +260,12 @@ export default function OrdersPage() {
         </button>
       </div>
 
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {selectedOrder
+          ? `Order from ${selectedOrder.restaurant.name} is ${selectedOrder.status.replace(/_/g, ' ')}.`
+          : ''}
+      </div>
+
       {error && (
         <div className="chat-error-row">
           <ErrorBanner message={error} />
@@ -207,51 +284,108 @@ export default function OrdersPage() {
           </Link>
         </div>
       ) : (
-        <div className="orders-layout">
-          <div className="card order-list" role="list" aria-label="Order history">
-            {orders.map((order) => (
-              <button
-                key={order.id}
-                type="button"
-                role="listitem"
-                className={`order-list-item${order.id === selectedId ? ' selected' : ''}`}
-                onClick={() => setSelectedId(order.id)}
-              >
-                <div className="order-list-main">
-                  <strong>{order.restaurant.name}</strong>
-                  <span className="muted">
-                    {order.restaurant.city} · {formatPlacedAt(order.placed_at)}
-                  </span>
-                </div>
-                <div className="order-list-meta">
-                  <span className={`order-status status-${order.status.toLowerCase()}`}>
-                    {order.status.replace(/_/g, ' ')}
-                  </span>
-                  <strong>{rupees(order.total)}</strong>
-                </div>
-              </button>
-            ))}
+        <>
+          <div className="orders-toolbar card">
+            <label className="orders-search">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.2" stroke="currentColor" strokeWidth="1.6" />
+                <path d="m13 13 3.4 3.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              <span className="sr-only">Search orders</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search restaurant, order id, or dish…"
+                aria-label="Search orders"
+              />
+            </label>
+            <div className="orders-filters" role="group" aria-label="Filter orders">
+              {FILTERS.map((filter) => (
+                <button
+                  key={filter.value}
+                  type="button"
+                  className={`order-filter${statusFilter === filter.value ? ' selected' : ''}`}
+                  aria-pressed={statusFilter === filter.value}
+                  onClick={() => setStatusFilter(filter.value)}
+                >
+                  {filter.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="order-detail">
-            {selectedOrder ? (
-              <>
-                <OrderCard
-                  order={selectedOrder}
-                  cancelling={cancellingId === selectedOrder.id}
-                  onCancel={(orderId) => void handleCancel(orderId)}
-                />
-                {!isTerminal(selectedOrder) && (
-                  <p className="muted order-live-note">Live status updates are streaming for this order.</p>
-                )}
-              </>
-            ) : (
-              <div className="card">
-                <p className="muted">Select an order to see its details.</p>
-              </div>
-            )}
+          <div className="orders-summary" aria-label="Order summary">
+            <div>
+              <span className="summary-value">{summary.orders}</span>
+              <span className="summary-label">orders shown</span>
+            </div>
+            <div>
+              <span className="summary-value">{summary.items}</span>
+              <span className="summary-label">items</span>
+            </div>
+            <div>
+              <span className="summary-value">{rupees(summary.value)}</span>
+              <span className="summary-label">total value</span>
+            </div>
           </div>
-        </div>
+
+          {filteredOrders.length === 0 ? (
+            <div className="card empty-orders">
+              <h2>No matching orders</h2>
+              <p className="muted">Try a different status filter or search term.</p>
+              <button type="button" className="button-secondary" onClick={clearFilters}>
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className="orders-layout">
+              <div className="card order-list" role="list" aria-label="Order history">
+                {filteredOrders.map((order) => (
+                  <button
+                    key={order.id}
+                    type="button"
+                    role="listitem"
+                    className={`order-list-item${order.id === selectedId ? ' selected' : ''}`}
+                    onClick={() => setSelectedId(order.id)}
+                  >
+                    <div className="order-list-main">
+                      <strong>{order.restaurant.name}</strong>
+                      <span className="muted">
+                        {order.restaurant.city} · {formatPlacedAt(order.placed_at)}
+                      </span>
+                    </div>
+                    <div className="order-list-meta">
+                      <span className={`order-status status-${order.status.toLowerCase()}`}>
+                        {order.status.replace(/_/g, ' ')}
+                      </span>
+                      <strong>{rupees(order.total)}</strong>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="order-detail">
+                {selectedOrder ? (
+                  <>
+                    <OrderCard
+                      order={selectedOrder}
+                      cancelling={cancellingId === selectedOrder.id}
+                      onCancel={(orderId) => void handleCancel(orderId)}
+                    />
+                    {!isTerminal(selectedOrder) && (
+                      <p className="muted order-live-note">Live status updates are streaming for this order.</p>
+                    )}
+                  </>
+                ) : (
+                  <div className="card">
+                    <p className="muted">Select an order to see its details.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </section>
   )

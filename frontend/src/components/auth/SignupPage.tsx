@@ -262,7 +262,8 @@ export default function SignupPage() {
           </fieldset>
 
           <button type="submit" disabled={submitting}>
-            {submitting ? 'Creating account…' : 'Create account'}
+            {submitting && <span className="btn-spinner" aria-hidden="true" />}
+          {submitting ? 'Creating account?' : 'Create account'}
           </button>
         </form>
 

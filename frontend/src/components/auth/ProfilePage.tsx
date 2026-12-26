@@ -190,7 +190,8 @@ export default function ProfilePage() {
           </div>
 
           <button type="submit" disabled={saving}>
-            {saving ? 'Saving…' : 'Save profile'}
+            {saving && <span className="btn-spinner" aria-hidden="true" />}
+            {saving ? 'Saving?' : 'Save profile'}
           </button>
         </form>
       </div>

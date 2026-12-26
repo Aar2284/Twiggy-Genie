@@ -110,7 +110,8 @@ export default function LoginPage() {
             {fieldErrors.password && <span className="field-error">{fieldErrors.password}</span>}
           </div>
           <button type="submit" disabled={submitting}>
-            {submitting ? 'Logging in…' : 'Log in'}
+            {submitting && <span className="btn-spinner" aria-hidden="true" />}
+            {submitting ? 'Logging in?' : 'Log in'}
           </button>
         </form>
 

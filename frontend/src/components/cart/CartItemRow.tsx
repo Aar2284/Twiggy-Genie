@@ -81,7 +81,8 @@ export default function CartItemRow({
           disabled={disabled || busy}
           aria-label={`Remove ${item.name} from cart`}
         >
-          {busy ? 'Removing…' : 'Remove'}
+          {busy && <span className="btn-spinner" aria-hidden="true" />}
+          {busy ? 'Removing?' : 'Remove'}
         </button>
       </div>
     </li>

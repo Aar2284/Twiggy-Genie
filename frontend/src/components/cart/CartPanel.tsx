@@ -109,7 +109,8 @@ export default function CartPanel() {
           onClick={() => void handleClear()}
           disabled={clearing || Boolean(busyItemId)}
         >
-          {clearing ? 'Clearing…' : 'Clear cart'}
+          {clearing && <span className="btn-spinner" aria-hidden="true" />}
+          {clearing ? 'Clearing?' : 'Clear cart'}
         </button>
       </div>
 

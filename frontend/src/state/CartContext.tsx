@@ -3,6 +3,7 @@ import { api } from '../api'
 import { ApiError, getStoredToken } from '../api/http'
 import type { Cart } from '../types/contract'
 import { useAuth } from './AuthContext'
+import { useToast } from './ToastContext'
 
 export interface CartContextValue {
   cart: Cart | null
@@ -32,6 +33,7 @@ function cartErrorMessage(error: unknown, fallback: string): string {
 
 export function CartProvider({ children }: { children: ReactNode }) {
   const { token, user } = useAuth()
+  const { pushToast } = useToast()
   const [cart, setCart] = useState<Cart | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -74,14 +76,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.updateCartItem(itemId, quantity)
       setCart(next)
+      pushToast(
+        next.item_count > 0
+          ? `Cart updated · ${next.item_count} item${next.item_count === 1 ? '' : 's'}`
+          : 'Cart updated',
+        'success',
+      )
       return true
     } catch (err) {
-      setError(cartErrorMessage(err, 'Could not update cart item.'))
+      const message = cartErrorMessage(err, 'Could not update cart item.')
+      setError(message)
+      pushToast(message, 'error')
       return false
     } finally {
       setBusyItemId(null)
     }
-  }, [])
+  }, [pushToast])
 
   const removeItem = useCallback(async (itemId: string): Promise<boolean> => {
     setBusyItemId(itemId)
@@ -89,14 +99,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.removeCartItem(itemId)
       setCart(next)
+      pushToast('Item removed from cart', 'info')
       return true
     } catch (err) {
-      setError(cartErrorMessage(err, 'Could not remove cart item.'))
+      const message = cartErrorMessage(err, 'Could not remove cart item.')
+      setError(message)
+      pushToast(message, 'error')
       return false
     } finally {
       setBusyItemId(null)
     }
-  }, [])
+  }, [pushToast])
 
   const clearCart = useCallback(async (): Promise<boolean> => {
     setClearing(true)
@@ -104,14 +117,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.clearCart()
       setCart(next)
+      pushToast('Cart cleared', 'info')
       return true
     } catch (err) {
-      setError(cartErrorMessage(err, 'Could not clear cart.'))
+      const message = cartErrorMessage(err, 'Could not clear cart.')
+      setError(message)
+      pushToast(message, 'error')
       return false
     } finally {
       setClearing(false)
     }
-  }, [])
+  }, [pushToast])
 
   const value = useMemo<CartContextValue>(
     () => ({

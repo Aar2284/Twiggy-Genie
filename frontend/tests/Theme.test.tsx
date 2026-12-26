@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import ThemeToggle from '../src/components/ui/ThemeToggle'
 import { ThemeProvider } from '../src/state/ThemeContext'
@@ -28,5 +28,22 @@ describe('theme toggle', () => {
     fireEvent.click(toLight)
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'), { timeout: 2500 })
     expect(window.localStorage.getItem('twiggy_theme')).toBe('light')
+  })
+
+  it('syncs theme changes from another tab via the storage event', async () => {
+    render(
+      <ThemeProvider>
+        <ThemeToggle />
+      </ThemeProvider>,
+    )
+
+    window.localStorage.setItem('twiggy_theme', 'dark')
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'twiggy_theme', newValue: 'dark' }),
+      )
+    })
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'))
+    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeTruthy()
   })
 })

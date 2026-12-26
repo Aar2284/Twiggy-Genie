@@ -30,18 +30,26 @@ interface InkState {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
-function initialTheme(): Theme {
-  if (typeof window === 'undefined') return 'light'
+function readSavedTheme(): Theme | null {
+  if (typeof window === 'undefined') return null
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY)
     if (saved === 'light' || saved === 'dark') return saved
   } catch {
     // Storage can be unavailable in private modes.
   }
-  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-    return 'dark'
+  return null
+}
+
+function systemTheme(): Theme {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   }
   return 'light'
+}
+
+function initialTheme(): Theme {
+  return readSavedTheme() ?? systemTheme()
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -51,15 +59,51 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const pendingTo = useRef<Theme | null>(null)
   const fallbackTimeout = useRef<number | null>(null)
   const releaseTimeout = useRef<number | null>(null)
+  const persistPreference = useRef(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    if (!persistPreference.current) return
     try {
       window.localStorage.setItem(STORAGE_KEY, theme)
     } catch {
       // Ignore storage failures.
     }
   }, [theme])
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const handleSystemTheme = (event: MediaQueryListEvent) => {
+      if (readSavedTheme()) return
+      persistPreference.current = false
+      setTheme(event.matches ? 'dark' : 'light')
+    }
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', handleSystemTheme)
+      return () => query.removeEventListener('change', handleSystemTheme)
+    }
+    if (typeof query.addListener === 'function') {
+      query.addListener(handleSystemTheme)
+      return () => query.removeListener(handleSystemTheme)
+    }
+    return undefined
+  }, [])
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return
+      if (event.newValue === 'light' || event.newValue === 'dark') {
+        persistPreference.current = false
+        setTheme(event.newValue)
+      } else if (event.newValue === null) {
+        persistPreference.current = false
+        setTheme(systemTheme())
+      }
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
 
   useEffect(
     () => () => {
@@ -98,10 +142,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
       if (prefersReducedMotion) {
+        persistPreference.current = true
         setTheme(next)
         return
       }
       if (inkActive.current) return
+      persistPreference.current = true
 
       const point =
         origin ??

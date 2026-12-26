@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCart } from '../../state/CartContext'
 import { useChat } from '../../state/ChatContext'
 import CartPanel from '../cart/CartPanel'
 import ErrorBanner from '../ui/ErrorBanner'
@@ -20,11 +21,24 @@ export default function ChatPage() {
     retryLastMessage,
     resetChat,
   } = useChat()
+  const { cart } = useCart()
   const [cartOpen, setCartOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [showJump, setShowJump] = useState(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const historyTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const cartTriggerRef = useRef<HTMLButtonElement | null>(null)
   const stickToBottomRef = useRef(true)
+
+  const closeHistory = useCallback(() => {
+    setHistoryOpen(false)
+    window.requestAnimationFrame(() => historyTriggerRef.current?.focus())
+  }, [])
+
+  const closeCart = useCallback(() => {
+    setCartOpen(false)
+    window.requestAnimationFrame(() => cartTriggerRef.current?.focus())
+  }, [])
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const element = scrollRef.current
@@ -65,14 +79,40 @@ export default function ChatPage() {
   useEffect(() => {
     if (!cartOpen && !historyOpen) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setCartOpen(false)
-        setHistoryOpen(false)
-      }
+      if (event.key !== 'Escape') return
+      if (historyOpen) closeHistory()
+      else if (cartOpen) closeCart()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [cartOpen, historyOpen, closeCart, closeHistory])
+
+  useEffect(() => {
+    if (!cartOpen && !historyOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
   }, [cartOpen, historyOpen])
+
+  const lastItem = thread[thread.length - 1]
+  let liveAnnouncement = ''
+  if (loadingHistory) {
+    liveAnnouncement = 'Loading conversation.'
+  } else if (streaming) {
+    liveAnnouncement = 'Genie is thinking.'
+  } else if (streamError) {
+    liveAnnouncement = `Error: ${streamError}`
+  } else if (lastItem?.kind === 'order_status') {
+    liveAnnouncement = lastItem.message
+  } else if (lastItem?.kind === 'guardrail') {
+    liveAnnouncement = 'A guardrail needs your attention.'
+  } else if (lastItem?.kind === 'error') {
+    liveAnnouncement = `Error: ${lastItem.message}`
+  } else if (lastItem?.kind === 'message' && lastItem.role === 'assistant' && lastItem.content.trim()) {
+    liveAnnouncement = `Genie: ${lastItem.content.trim().slice(0, 240)}`
+  }
 
   const handleThreadScroll = () => {
     const element = scrollRef.current
@@ -85,6 +125,9 @@ export default function ChatPage() {
 
   return (
     <section className="page">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
       <div className="chat-layout">
         <div className="card chat-panel">
           <div className="chat-heading">
@@ -100,6 +143,7 @@ export default function ChatPage() {
               </span>
               <div className="chat-heading-actions">
                 <button
+                  ref={historyTriggerRef}
                   type="button"
                   className="button-secondary history-toggle"
                   onClick={() => {
@@ -127,6 +171,7 @@ export default function ChatPage() {
                   {sessions.length > 0 && <span className="history-count">{sessions.length}</span>}
                 </button>
                 <button
+                  ref={cartTriggerRef}
                   type="button"
                   className="button-secondary mobile-cart-toggle"
                   onClick={() => {
@@ -137,6 +182,11 @@ export default function ChatPage() {
                   aria-controls="chat-cart"
                 >
                   {cartOpen ? 'Hide cart' : 'Cart'}
+                  {cart && cart.item_count > 0 && (
+                    <span className="cart-toggle-count" aria-label={`${cart.item_count} items in cart`}>
+                      {cart.item_count}
+                    </span>
+                  )}
                 </button>
                 <button type="button" className="button-secondary" onClick={resetChat} disabled={streaming}>
                   New chat
@@ -184,17 +234,17 @@ export default function ChatPage() {
             type="button"
             className="cart-drawer-backdrop"
             aria-label="Close cart"
-            onClick={() => setCartOpen(false)}
+            onClick={closeCart}
           />
         )}
         <aside id="chat-cart" className={`chat-sidebar${cartOpen ? ' open' : ''}`} aria-label="Cart drawer">
-          <button type="button" className="button-secondary cart-drawer-close" onClick={() => setCartOpen(false)}>
+          <button type="button" className="button-secondary cart-drawer-close" onClick={closeCart}>
             Close cart
           </button>
           <CartPanel />
         </aside>
       </div>
-      <SessionSidebar open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      <SessionSidebar open={historyOpen} onClose={closeHistory} />
     </section>
   )
 }
