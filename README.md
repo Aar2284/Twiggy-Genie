@@ -1,171 +1,457 @@
-# Twiggy Genie — AI Food Ordering Agent
+<div align="center">
 
-Round 2 submission workspace for Twiggy's MCP commerce backend + Genie web agent. Monorepo:
+# 🍽️ Twiggy Genie
 
-- `/backend` — FastAPI + async SQLAlchemy/Postgres (Neon), official MCP Python SDK server at `/mcp`, and the Python tool-calling agent loop (OpenAI-compatible LLM provider with retries + fallback).
-- `/frontend` — React + Vite thin client (in progress; talks to Render through one `VITE_API_BASE_URL` env var with bearer tokens, no cross-site cookies).
+### Your AI food-ordering concierge — talk, trace, confirm, eat.
 
-Dataset: `twiggy_genie_v1` — 120 restaurants, 3,000 dishes (6 cities), 40 sample intents; seeded into Postgres via `backend/data/*.json` and `backend/evals/intents.json`.
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.168-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)](https://neon.tech/)
+[![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-6B4EFF?logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
+[![Gemini](https://img.shields.io/badge/LLM-Gemini_3.5_Flash--Lite-8E75B2?logo=google&logoColor=white)](https://aistudio.google.com/api-keys)
 
-Architecture, data model, flows, and trade-offs: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+[![Frontend](https://img.shields.io/badge/_Live_Frontend-twiggy--genie--ak.vercel.app-000000?logo=vercel&logoColor=white)](https://twiggy-genie-ak.vercel.app)
+[![Backend](https://img.shields.io/badge/_Live_Backend-twiggy--genie--evth.onrender.com-46E3B7?logo=render&logoColor=white)](https://twiggy-genie-evth.onrender.com)
 
-## Live links (fill after deploy)
+**Round 2 · Twiggy MCP commerce backend + Genie web agent**
 
-- Backend API: `https://<render-service>.onrender.com`
-- Health check: `GET https://<render-service>.onrender.com/api/health`
-- MCP endpoint: `https://<render-service>.onrender.com/mcp` (Streamable HTTP, bearer token required)
-- Frontend (Vercel): `https://<app>.vercel.app`
+[🚀 Live App](https://twiggy-genie-ak.vercel.app) · [⚙️ API Health](https://twiggy-genie-evth.onrender.com/api/health) · [🔌 MCP Endpoint](https://twiggy-genie-evth.onrender.com/mcp) · [🧠 Architecture](./ARCHITECTURE.md)
 
-## Backend setup (local)
+</div>
 
-Prerequisites: Python 3.12, a Postgres database (Neon or Supabase; **no SQLite**), and an LLM API key for an OpenAI-compatible provider.
+---
+
+## 📚 Table of Contents
+
+- [✨ What is Twiggy Genie?](#-what-is-twiggy-genie)
+- [🌐 Live Links](#-live-links)
+- [🧱 Tech Stack](#-tech-stack)
+- [🗂️ Repository Layout](#-repository-layout)
+- [🚀 Quick Start](#-quick-start)
+- [🔐 Environment Variables](#-environment-variables)
+- [👤 Demo Logins](#-demo-logins)
+- [🔌 MCP Server & Tools](#-mcp-server--tools)
+- [🧭 API Surface](#-api-surface)
+- [🎨 Frontend Feature Tour](#-frontend-feature-tour)
+- [🛡️ Guardrails in Code](#-guardrails-in-code)
+- [🧪 Tests & Evals](#-tests--evals)
+- [☁️ Deployment](#-deployment)
+- [📊 Feature Status](#-feature-status)
+- [🧯 Troubleshooting](#-troubleshooting)
+- [🤖 AI Usage Log](#-ai-usage-log)
+
+---
+
+## ✨ What is Twiggy Genie?
+
+Twiggy Genie is a full-stack, safety-first food-ordering assistant built for the Twiggy ecosystem:
+
+- **Twiggy Commerce API** — catalogue, carts, orders, and a timestamp-derived order lifecycle simulator.
+- **Twiggy MCP Server** — 8 typed, per-user authenticated tools over Streamable HTTP at `/mcp`.
+- **Genie Web App** — a React + Vite chat interface with streaming replies, visible tool traces, preview-before-order, live cart, order history, and live tracking.
+
+The agent uses the **same tool executor and service layer** as REST and MCP. Diet, allergen, closed-restaurant, budget, confirmation, cart-replace, ETA, exclusion, and cuisine guardrails are enforced **in code**, not only in prompts.
+
+> [!NOTE]
+> Dataset: **120 restaurants**, **3,000 dishes** across **6 cities**, plus **40 sample intents**. All data is seeded into Postgres from `backend/data/*.json` and `backend/evals/intents.json`.
+
+---
+
+## 🌐 Live Links
+
+| Service | URL | Notes |
+| :--- | :--- | :--- |
+| 🖥️ **Frontend** | [twiggy-genie-ak.vercel.app](https://twiggy-genie-ak.vercel.app) | React + Vite on Vercel |
+| ⚙️ **Backend API** | [twiggy-genie-evth.onrender.com](https://twiggy-genie-evth.onrender.com) | FastAPI on Render |
+| ❤️ **Health check** | [`/api/health`](https://twiggy-genie-evth.onrender.com/api/health) | `{"status":"ok","db":"ok"}` |
+| 📘 **OpenAPI docs** | [`/docs`](https://twiggy-genie-evth.onrender.com/docs) | FastAPI Swagger UI |
+| 🔌 **MCP endpoint** | [`/mcp`](https://twiggy-genie-evth.onrender.com/mcp) | Streamable HTTP + Bearer JWT |
+| 📦 **Source** | [github.com/Aar2284/Twiggy-Genie](https://github.com/Aar2284/Twiggy-Genie) | Public monorepo |
+
+> [!TIP]
+> Render free tier cold-starts after idle. Hit `/api/health` once before a demo or grading session.
+
+---
+
+## 🧱 Tech Stack
+
+| Layer | Technology | Why |
+| :--- | :--- | :--- |
+| 🎨 **Frontend** | React 19, Vite 8, TypeScript 7, React Router 7 | Fast SPA, typed contract, clean routes |
+| 💬 **UI/UX** | Custom CSS design system, Fraunces + Plus Jakarta Sans, mobile drawers, toast system | Warm editorial “food concierge” feel |
+| 🧠 **Agent** | Python tool-calling loop, OpenAI-compatible streaming | Provider-agnostic with retries + fallback |
+| 🤖 **LLMs** | Gemini `gemini-3.5-flash-lite` primary · Z.AI `glm-4.5-flash` fallback | Reliable tool calling with resilience |
+| ⚡ **Backend** | FastAPI, async SQLAlchemy 2, Pydantic 2, Alembic | Async I/O, typed schemas, migrations |
+| 🗄️ **Database** | PostgreSQL (Neon), JSONB, arrays, `FOR UPDATE` locking | Durable carts, orders, sessions, confirmations |
+| 🔌 **MCP** | Official MCP Python SDK, FastMCP, Streamable HTTP | Real MCP-client compatibility |
+| 🧪 **Testing** | Pytest + pytest-asyncio, Vitest + Testing Library + jsdom | Deterministic API + UI regression coverage |
+| ☁️ **Hosting** | Vercel (frontend) · Render + Neon (backend/data) | Independent deploy, free-tier friendly |
+
+---
+
+## 🗂️ Repository Layout
+
+```text
+Twiggy-Genie/
+├── backend/
+│   ├── app/
+│   │   ├── agent/          # prompts, yes-gate, provider chain, tool loop
+│   │   ├── mcp/            # FastMCP server + shared 8-tool executor
+│   │   ├── routers/        # auth, profile, catalog, cart, orders, chat, eval, health
+│   │   ├── schemas/        # Pydantic contracts and MCP I/O models
+│   │   ├── services/       # cart, catalog, orders, confirmations, guardrails, chat
+│   │   ├── migrations/     # Alembic revision 0001_init
+│   │   ├── models.py       # 11 SQLAlchemy tables
+│   │   ├── config.py       # pydantic-settings configuration
+│   │   └── main.py         # FastAPI app, CORS, lifespan, /mcp mount
+│   ├── data/               # restaurants.json, dishes.json
+│   ├── evals/              # run_evals.py, intents.json, result artifacts
+│   └── tests/              # pytest unit + integration + MCP tests
+├── frontend/
+│   ├── src/
+│   │   ├── api/            # live HTTP client, SSE parser, mock client
+│   │   ├── components/     # auth, chat, cart, orders, ui
+│   │   ├── mocks/          # fixtures + scripted scenarios
+│   │   ├── state/          # Auth, Cart, Chat, Theme, Toast contexts
+│   │   ├── types/          # locked API/SSE contract types
+│   │   └── styles.css      # design system + themes + animations
+│   ├── tests/              # Vitest suites
+│   ├── public/             # favicon
+│   ├── vercel.json         # Vercel build + SPA rewrite config
+│   └── vite.config.ts
+├── .env.example            # single shared template (backend + frontend)
+├── .gitignore              # root ignore rules
+├── requirements.txt        # shared Python dependencies
+├── render.yaml             # Render Blueprint
+├── README.md
+└── ARCHITECTURE.md
+```
+
+---
+
+## 🚀 Quick Start
+
+### 1️⃣ Backend (local)
+
+**Prerequisites:** Python 3.12, a Postgres database (Neon/Supabase; **no SQLite**), and an LLM API key.
 
 ```powershell
-cd backend
+# From repo root
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1    # Windows; on macOS/Linux: source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1     # macOS/Linux: source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 
-copy .env.example .env          # then fill the values (never commit .env)
-alembic upgrade head            # creates all 11 tables (revision 0001_init)
-python -m app.seed              # seeds 120 restaurants, 3,000 dishes, 2 demo users (idempotent: --if-empty)
+copy .env.example backend\.env    # fill in backend values (never commit .env)
+cd backend
+alembic upgrade head             # creates all 11 tables
+python -m app.seed --if-empty    # 120 restaurants, 3,000 dishes, demo users
 uvicorn app.main:app --reload --port 8000
 ```
 
-Check: `GET http://localhost:8000/api/health` returns `{"status":"ok","db":"ok",...}`.
+Check: `GET http://localhost:8000/api/health` → `{"status":"ok","db":"ok",...}`
 
-### `.env` / `.env.example`
+### 2️⃣ Frontend (local)
 
-Tracked template: `backend/.env.example` (placeholders only). Required keys:
+```powershell
+cd frontend
+npm ci
+# Create frontend/.env.local with:
+# VITE_API_BASE_URL=http://127.0.0.1:8000
+npm run dev
+```
 
-| Var | Notes |
-| :--- | :--- |
-| `DATABASE_URL` | Postgres URL; `sslmode=require` is normalized to an asyncpg SSL connection; Supabase pooler gets `statement_cache_size=0` |
-| `JWT_SECRET` | 32+ chars; auto-generated by Render Blueprint |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | Primary OpenAI-compatible provider. Current default: Gemini `https://generativelanguage.googleapis.com/v1beta/openai/` with `gemini-3.5-flash-lite`. Get the key from `https://aistudio.google.com/api-keys` (that page is **not** the base URL) |
-| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | Optional fallback; Z.AI `https://api.z.ai/api/paas/v4` with `glm-4.5-flash` |
-| `LLM_EXTRA_BODY` | Optional provider JSON body; `{}` for Gemini. For Z.AI GLM Flash fallback use `LLM_FALLBACK_EXTRA_BODY={"thinking":{"type":"disabled"}}` (faster, avoids empty content) |
-| `CORS_ORIGINS` | Comma-separated exact origins, e.g. `https://<app>.vercel.app` |
-| `CORS_ORIGIN_REGEX` | Optional preview origins, default `https://.*\.vercel\.app` |
-| `LLM_INPUT_COST_PER_MTOK` / `LLM_OUTPUT_COST_PER_MTOK` | `0` for free-tier $0 cost reporting |
+Open **http://localhost:5173**.
 
-No real secrets belong in any tracked file, test, log or commit. `backend/.env` is gitignored.
+> [!NOTE]
+> With `VITE_API_BASE_URL` empty in development, the app falls back to the scripted mock client. With it set, it talks to a real backend.
 
-### Test logins (seeded demo users)
+### 3️⃣ Frontend checks
+
+```powershell
+cd frontend
+npm test          # Vitest suites
+npm run typecheck # TypeScript
+npm run build     # production build
+npm run lint      # oxlint
+```
+
+---
+
+## 🔐 Environment Variables
+
+Single tracked template: **`.env.example`** at repo root (placeholders only).
+
+| Variable | Used by | Notes |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | Backend | Postgres URL; `sslmode=require` normalized for asyncpg |
+| `JWT_SECRET` | Backend | 32+ chars; blueprint generates on Render |
+| `CORS_ORIGINS` | Backend | Comma-separated exact origins, incl. Vercel production URL |
+| `CORS_ORIGIN_REGEX` | Backend | Preview origins, e.g. `https://.*\.vercel\.app` |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | Backend | Gemini OpenAI-compatible endpoint + key |
+| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | Backend | Optional Z.AI fallback |
+| `LLM_FALLBACK_EXTRA_BODY` | Backend | `{"thinking":{"type":"disabled"}}` for GLM fallback |
+| `PYTHON_VERSION` | Render | `3.12.6` |
+| `VITE_API_BASE_URL` | Frontend | Render URL (production) or `http://127.0.0.1:8000` (local) |
+
+> [!IMPORTANT]
+> Never commit real secrets. `.env` / `.env.local` are gitignored; production secrets live only in Render/Vercel dashboards.
+
+---
+
+## 👤 Demo Logins
+
+<details>
+<summary><b>Click to reveal seeded demo accounts</b></summary>
 
 | Email | Password | Profile |
 | :--- | :--- | :--- |
-| `demo.veg@twiggy.test` | `DemoPass123!` | veg, peanut allergy, Bengaluru, budget 500 |
-| `demo.nonveg@twiggy.test` | `DemoPass123!` | nonveg, no allergens, Mumbai, budget 800 |
+| `demo.veg@twiggy.test` | `DemoPass123!` | veg · peanut allergy · Bengaluru · budget ₹500 |
+| `demo.nonveg@twiggy.test` | `DemoPass123!` | nonveg · no allergens · Mumbai · budget ₹800 |
 
-### How to get a test MCP bearer token
+</details>
+
+### 🔑 Get a fresh MCP test bearer token
 
 ```bash
-curl -s -X POST "$API_BASE/api/eval/token" \
+curl -s -X POST "https://twiggy-genie-evth.onrender.com/api/eval/token" \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# -> {"token":"<jwt>","token_type":"bearer","user_id":"...","profile":{...}}
 ```
 
-The returned token works on both `/api/*` and `/mcp` as `Authorization: Bearer <token>`; every call creates a fresh isolated user.
+Returns a JWT valid on both `/api/*` and `/mcp` as `Authorization: Bearer <token>`. Every call creates a fresh isolated user.
 
-MCP client config (Claude Desktop / Cursor / Inspector):
+---
+
+## 🔌 MCP Server & Tools
+
+**Endpoint:** `https://twiggy-genie-evth.onrender.com/mcp` · Streamable HTTP · Bearer JWT required.
+
+<details>
+<summary><b>MCP client configuration (Claude Desktop / Cursor / Inspector)</b></summary>
 
 ```json
 {
   "mcpServers": {
     "twiggy": {
       "type": "streamable-http",
-      "url": "https://<render-service>.onrender.com/mcp",
+      "url": "https://twiggy-genie-evth.onrender.com/mcp",
       "headers": { "Authorization": "Bearer <token>" }
     }
   }
 }
 ```
 
-MCP tools (exact names): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+</details>
 
-### Tests
+| # | Tool | Purpose |
+| :---: | :--- | :--- |
+| 1 | `search_restaurants` | Filter by cuisine, veg, price, rating, spice, ETA, exclusions; returns compatible matching dishes |
+| 2 | `get_menu` | Full annotated menu for a restaurant with compatibility + ETA |
+| 3 | `add_to_cart` | Add / set / remove items; enforces open, diet, allergen, single-restaurant guardrails |
+| 4 | `view_cart` | Current cart, totals, ETA, warnings |
+| 5 | `preview_order` | Re-validates cart and creates expiring, single-use `confirmation_id` |
+| 6 | `place_order` | Places order only with valid unused confirmation + explicit user yes |
+| 7 | `track_order` | Timestamp-derived order status |
+| 8 | `cancel_order` | Cancel only while `PLACED` or `ACCEPTED` |
 
-```powershell
-cd backend
-pytest -q                                   # unit + integration suite (live checks excluded)
-pytest -m live tests/test_llm_keys.py -s    # checks configured real Gemini + Z.AI keys
-pytest -m live tests/test_live_render.py -s # live Render smoke: health/root, MCP 8 tools, auth, isolation
-```
+---
 
-### Eval harness (M6)
+## 🧭 API Surface
 
-```powershell
-cd backend
-python evals/run_evals.py --base-url https://twiggy-genie-evth.onrender.com --limit 25 --delay 1 --out evals/results/2026-12-22-baseline.json
-```
-
-Drives `POST /api/eval/token` + `POST /api/chat/stream` end-to-end for the sample intents, auto-sends the preview confirmation turn (`yes` / `yes, confirm above 2000`), checks diet/allergen/closed/max-total/preview-confirmation/clarification/above-₹2,000/injection expectations, plus local regression edge intents 41–44 (unknown Western cuisine with alternatives, exact 15-minute ETA, negative exclusions, whole-lunch-not-snack), and writes JSON + Markdown with task success, constraint violations, avg tool calls, latency, tokens, and cost.
-
-#### Baseline run — 2026-12-22 on live Render (`--limit 25 --delay 1`)
-
-Model `gemini-3.5-flash-lite`, commit `b581de3`, artifacts: [`evals/results/2026-12-22-baseline.json`](./backend/evals/results/2026-12-22-baseline.json) and `.md`.
-
-| Metric | Result |
+| Area | Endpoints |
 | :--- | :--- |
-| Task success | **24 / 25 (96.0%)** |
-| Constraint violations | **0** (0 flags) |
-| Avg tool calls / intent | **4.12** |
-| Latency (ms) | avg **21,114** · p50 **13,250** · p95 **81,717** |
-| Avg tokens / intent | **58,898** (prompt + completion) |
-| Cost | **$0.00** (free tier, pricing env = 0) |
+| 🏥 Health | `GET /`, `GET /api/health` |
+| 🔐 Auth | `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me` |
+| 👤 Profile | `PATCH /api/profile` |
+| 🧪 Eval | `POST /api/eval/token` |
+| 🍴 Catalog | `GET /api/restaurants`, `GET /api/restaurants/{id}`, `GET /api/restaurants/{id}/menu` |
+| 🛒 Cart | `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{id}`, `DELETE /api/cart/items/{id}`, `DELETE /api/cart`, `POST /api/cart/preview` |
+| 📦 Orders | `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`, `GET /api/orders/{id}/events` |
+| 💬 Chat | `POST /api/chat/stream`, `GET /api/chat/sessions`, `GET /api/chat/sessions/{id}`, `DELETE /api/chat/sessions/{id}` |
+| 🔌 MCP | `POST /mcp` (Streamable HTTP, Bearer JWT) |
 
-**Failure + fix (intent 5, "order 10 paneer biryanis", Pune):** Pune has no biryani restaurants, so the agent substituted the *cheapest* paneer dish (`Chilli Paneer Combo`, ₹184 × 10 = ₹1,840), correctly staying under the ₹2,000 threshold — but the sample intent expects an above-₹2,000 order/double confirmation. Fix: prompt now prefers the closest name/style substitute (a paneer main dish, not the cheapest combo) unless the user gives a budget; local rerun of intent 5 passes (`10 × Kadai/Paneer main` > ₹2,000, double-confirm flow).
+---
 
-#### Final run — 2026-12-22 on live Render (`--limit 40 --delay 1`)
+## 🎨 Frontend Feature Tour
 
-Model `gemini-3.5-flash-lite`, deployed commit `d51db8d`, artifacts: [`evals/results/2026-12-22-final.json`](./backend/evals/results/2026-12-22-final.json) and `.md`.
-
-| Metric | Final result | Baseline (25 intents) |
-| :--- | :--- | :--- |
-| Task success | **40 / 40 (100.0%)** | 24 / 25 (96.0%) |
-| Constraint violations | **0** | 0 |
-| Avg tool calls / intent | **3.83** | 4.12 |
-| Latency (ms) | avg **21,209** · p50 **15,702** · p95 **56,609** | avg 21,114 · p50 13,250 · p95 81,717 |
-| Avg tokens / intent | **62,448** | 58,898 |
-| Cost | **$0.00** (free tier, pricing env = 0) | $0.00 |
-
-Test layout: `backend/tests/` — guardrails/sanitizer, ETA/status simulator/yes-gate, provider fallback, auth/catalog, cart/orders/confirmations/SSE, MCP over real uvicorn + official MCP client, agent loop with scripted provider, and live LLM key checks. Tests use Postgres from `backend/.env` and never SQLite.
-
-## Render deployment
-
-1. Push repo to GitHub (public).
-2. Render Dashboard → **New → Blueprint** → select this repo; it reads root `render.yaml` (`rootDir: backend`, free plan, health check `/api/health`, start command runs `alembic upgrade head && python -m app.seed --if-empty && uvicorn ... --port $PORT --proxy-headers`).
-3. Set the `sync: false` secrets in Render: `DATABASE_URL`, `CORS_ORIGINS` (fill exact Vercel origin after frontend deploy), `LLM_API_KEY` (Gemini), `LLM_FALLBACK_API_KEY` (Z.AI; optional unless fallback is desired). `JWT_SECRET` is generated by the Blueprint.
-4. Deploy and verify `GET https://<render-service>.onrender.com/api/health` → 200 `{"status":"ok","db":"ok",...}`.
-5. Free tier cold-starts after idle; hit `/api/health` before grading. SSE works on Render; responses set `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
-
-## Feature status (Round 2)
-
-| Area | Status |
+| Feature | What it does |
 | :--- | :--- |
-| M1 Auth + profile + address/diet/allergens/budget | ✅ Backend (`/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `PATCH /api/profile`); frontend pending |
-| M2 Commerce API (filters, ETA, closed restaurants, lifecycle simulator) | ✅ Backend (catalog/cart/orders/SSE); frontend pending |
-| M3 MCP server (8 tools, typed schemas, per-user bearer auth, expiring confirmation) | ✅ Backend; verified locally + live Render with official MCP client and MCP Inspector CLI (`tools/list`, `tools/call`); Claude Desktop/Cursor config documented above |
-| M4 Genie agent (streaming, tool trace, clarification, preview + explicit yes) | ✅ Backend loop/SSE with scripted-provider tests and live primary LLM key; frontend pending |
-| M5 Guardrails (diet/allergen/closed/₹2,000/injection stripping) | ✅ Backend service layer + tests |
-| M6 Evals (25+ intents script + metrics) | ✅ Harness + final live Render run **40/40 (100%)**, 0 violations, 3.83 avg tool calls, $0 cost |
-| Render deploy | ✅ Live at `https://twiggy-genie-evth.onrender.com` (health/root/MCP/chat verified); update env to Gemini primary when deploying latest commit |
-| Frontend (React + Vite on Vercel) | ⬜ Not started |
-| G1 Streaming replies + visible tool-call trace | ✅ Backend SSE events; frontend pending |
-| G2 Preference memory | ⬜ Not started |
-| G3 Live order tracking (SSE) | ✅ Backend `/api/orders/{id}/events`; frontend pending |
-| Bonus (voice/Hinglish/group/time suggestions) | ⬜ Not started |
+| 🔐 **Auth & onboarding** | Login/signup, 3-step profile setup, demo quick-fill, bearer persistence, protected routes |
+| 🔄 **Live profile sync** | Edit address/city/diet/allergens/budget; incompatible cart lines purge immediately |
+| 💬 **Streaming Genie chat** | Token streaming over SSE, Stop/Retry, reconnect recovery, visible tool-call trace |
+| 🧰 **Tool trace** | Collapsible calls with status, duration; args/results only on expand |
+| 🧠 **Markdown replies** | Headings, lists, inline/fenced code, blockquotes, bold/italic, line breaks |
+| 🛡️ **Guardrail cards** | Friendly cards for unavailable cuisine, exclusions, ETA limits, cart-switch confirmation |
+| ❓ **Clarification** | One-question chips flow when a request is ambiguous |
+| 🧾 **Preview gate** | Expiry countdown, superseded previews, explicit chat “yes”, >₹2,000 double-confirm |
+| 🛒 **Live cart panel** | Server-synced quantities/removal/clear, warnings, totals, ETA, preview invalidation |
+| 📜 **Session history** | Drawer with past chats, switch, delete, pending-state restore |
+| 📦 **Orders & tracking** | History, search, status filters, summary totals, live SSE timeline, cancel |
+| 🔔 **Toasts** | Cart and order event notifications with dismiss |
+| 🌗 **Theme system** | Light/dark with smooth clip-path ink reveal, liquid ripples, food accents; saved + OS-following + cross-tab sync |
+| ♿ **Accessibility** | Skip link, aria-live announcements, Escape-to-close, focus return, scroll lock, reduced-motion |
+| 📱 **Mobile polish** | Responsive layouts, cart/history drawers, count badge, touch-friendly controls |
 
-## AI usage log
+---
 
-- Used AI assistant for repository scaffolding, implementation of the FastAPI/SQLAlchemy/MCP/agent backend, pytest suite creation, and provider configuration.
-- Every change was verified locally: `pytest` against the real Neon Postgres database, official MCP client end-to-end checks, live provider streaming/tool-call checks, secret scan excluding gitignored `.env`.
-- Live LLM key checks: Gemini `gemini-3.5-flash-lite` (primary) passes; Z.AI `glm-4.5-flash` (fallback, thinking disabled) key was verified working, though its free endpoint is occasionally rate-limited/overloaded (429/timeout) — the provider chain handles that automatically, and the final 40/40 eval ran on Gemini primary.
-- Live Render smoke checks: `pytest -m live tests/test_live_render.py -s` (health/root/eval token, MCP auth/no-redirect, full 8-tool flow + user isolation).
-- Eval baseline (25 intents, live Render, 2026-12-22): 24/25 success, 0 violations; failure intent 5 triaged to cheapest-substitute prompt choice and fixed (closest name/style substitute rule).
+## 🛡️ Guardrails in Code
+
+| Guardrail | Behavior |
+| :--- | :--- |
+| 🥗 **Diet** | `veg`, `jain`, `eggetarian`, `nonveg` validated on search, cart, preview, place |
+| 🥜 **Allergens** | Synonym-normalized; blocked at every cart/order path |
+| 🚪 **Closed restaurants** | Cannot add/preview/place; removing items remains allowed |
+| 💰 **₹2,000 threshold** | Preview flags extra confirmation; agent + server require explicit acknowledgment |
+| 💉 **Prompt injection** | Restaurant descriptions sanitized at seed + response boundaries; no address overrides |
+| 🍽️ **One-restaurant cart** | Cross-restaurant add surfaces `CART_RESTAURANT_CONFLICT`; replacement requires explicit confirmation |
+| 🔁 **Additive protection** | Additive requests cannot silently wipe cart; blocked attempts create a scoped `cart_replace_confirmation` |
+| ⏱️ **Exact ETA** | Requested ETA is enforced exactly; agent cannot widen search or add/preview slower results |
+| 🚫 **Negative constraints** | `avoid/no/without/skip` terms filter search/menu and block excluded adds |
+| 🥪 **Full-meal intent** | “Whole lunch, not a snack” excludes snacks/street food/desserts and maps to main meals |
+| 🌍 **Unknown cuisine** | Unsupported cuisines return `CUISINE_NOT_AVAILABLE` with closest alternatives; no silent substitution |
+| 🔐 **Confirmation in code** | Server-issued, user-bound, cart-hash-bound, expiring, single-use confirmation id |
+
+---
+
+## 🧪 Tests & Evals
+
+| Suite | Command | Result |
+| :--- | :--- | :---: |
+| 🧪 Backend pytest | `cd backend && pytest -q` | ✅ **59 passed** (live tests excluded) |
+| 🎨 Frontend Vitest | `cd frontend && npm test` | ✅ **49 passed** |
+| 🧹 TypeScript | `cd frontend && npm run typecheck` | ✅ clean |
+| 📦 Production build | `cd frontend && npm run build` | ✅ clean |
+| 🤖 Eval harness | `python evals/run_evals.py --base-url <url> --limit 25` | ✅ 40-intent live run **40/40** |
+| 🧩 Edge intents | `--ids 41,42,43,44` | ✅ **4/4** locally |
+
+### 📈 Eval highlights
+
+| Metric | Baseline (25 intents) | Final (40 intents) |
+| :--- | :---: | :---: |
+| ✅ Task success | 24 / 25 (96.0%) | **40 / 40 (100.0%)** |
+| 🚨 Constraint violations | 0 | **0** |
+| 🔧 Avg tool calls / intent | 4.12 | **3.83** |
+| ⏱️ Latency avg / p95 | 21.1s / 81.7s | **21.2s / 56.6s** |
+| 💸 Cost | $0.00 | **$0.00** |
+
+**Edge intents 41–44:** unknown Western cuisine with alternatives · exact 15-minute ETA · negative exclusions (`avoid dosa and biryani`) · whole-lunch-not-snack mapping.
+
+Artifacts: [`2026-12-22-baseline.json`](./backend/evals/results/2026-12-22-baseline.json) · [`2026-12-22-final.json`](./backend/evals/results/2026-12-22-final.json)
+
+---
+
+## ☁️ Deployment
+
+### 🟢 Render — Backend API
+
+| Setting | Value |
+| :--- | :--- |
+| Root Directory | `.` (repo root) |
+| Build Command | `pip install --upgrade pip && pip install -r requirements.txt` |
+| Start Command | `cd backend && alembic upgrade head && python -m app.seed --if-empty && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers` |
+| Health Check | `/api/health` |
+| Python Version | `3.12.6` (`PYTHON_VERSION`) |
+| Required CORS env | `CORS_ORIGINS=http://localhost:5173,https://twiggy-genie-ak.vercel.app` |
+| Preview CORS env | `CORS_ORIGIN_REGEX=https://.*\.vercel\.app` |
+
+### 🔵 Vercel — Frontend
+
+| Setting | Value |
+| :--- | :--- |
+| Root Directory | `frontend` |
+| Framework Preset | Vite |
+| Install Command | `npm ci` |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+| Node.js Version | `22.x` |
+| Environment Variable | `VITE_API_BASE_URL=https://twiggy-genie-evth.onrender.com` |
+
+> [!IMPORTANT]
+> `VITE_API_BASE_URL` is baked in at build time. Redeploy after changing it.
+
+---
+
+## 📊 Feature Status
+
+| Requirement | Status | Notes |
+| :--- | :---: | :--- |
+| **M1** Auth, profile, diet/allergens/budget | ✅ | Backend + frontend |
+| **M2** Commerce API, filters, ETA, lifecycle | ✅ | Backend + frontend |
+| **M3** MCP server, 8 tools, typed schemas | ✅ | Verified with official MCP client |
+| **M4** Genie agent, multi-turn, clarification, confirmation | ✅ | Streaming + scripted + live eval |
+| **M5** Guardrails in code | ✅ | Diet, allergen, closed, budget, injection + advanced guards |
+| **M6** Evals script + results | ✅ | 40-intent live run 40/40; edge intents 41–44 |
+| **G1** Streaming replies + tool trace | ✅ | Backend SSE + frontend trace |
+| **G2** Preference memory | ⬜ | Not implemented |
+| **G3** Live order tracking | ✅ | SSE timeline + reconnect |
+| **Bonus** Voice / Hinglish / group / time suggestions | ⬜ | Not implemented |
+| **Frontend** React + Vite on Vercel | ✅ | Live at [twiggy-genie-ak.vercel.app](https://twiggy-genie-ak.vercel.app) |
+| **Docs** README + ARCHITECTURE | ✅ | Structured, linked, badge-rich |
+
+---
+
+## 🧯 Troubleshooting
+
+<details>
+<summary><b>Backend health check times out</b></summary>
+
+Render free tier cold-starts after idle. Wait ~30–60s and retry `/api/health`; confirm `DATABASE_URL`, `JWT_SECRET`, and `PYTHON_VERSION=3.12.6` in Render Environment.
+
+</details>
+
+<details>
+<summary><b>CORS error in browser</b></summary>
+
+In Render → `twiggy-genie-api` → Environment:
+- `CORS_ORIGINS` must include the exact Vercel origin (no trailing slash).
+- `CORS_ORIGIN_REGEX=https://.*\.vercel\.app` for preview URLs.
+
+Save changes; Render restarts automatically.
+
+</details>
+
+<details>
+<summary><b>Frontend shows “Configuration error: VITE_API_BASE_URL is not set”</b></summary>
+
+Set `VITE_API_BASE_URL` in Vercel for Production and Preview environments and redeploy. Locally set it in `frontend/.env.local`.
+
+</details>
+
+<details>
+<summary><b>Chat shows fallback text “I'm sorry, I couldn't complete that request”</b></summary>
+
+Check Render logs for LLM errors/timeouts, confirm `LLM_API_KEY` and `LLM_MODEL` are set, and retry (provider chain falls back to Z.AI if configured).
+
+</details>
+
+<details>
+<summary><b>Preview expired / confirmation errors</b></summary>
+
+Preview confirmations expire after 10 minutes and are single-use. Ask Genie to preview the order again. Cart edits invalidate the active preview.
+
+</details>
+
+---
+
+## 🤖 AI Usage Log
+
+- Used AI coding assistant for repository scaffolding, backend services/routers/MCP/agent, frontend components/state/styling, tests, evals, deployment config, and documentation polish.
+- Every change was verified locally or against the deployed services: **59 backend tests**, **49 frontend tests**, TypeScript/build checks, production build with Render URL baked in, edge eval intents **4/4**, and live smoke checks.
+- Live LLM keys: Gemini `gemini-3.5-flash-lite` primary verified; Z.AI `glm-4.5-flash` fallback configured with thinking disabled (free endpoint occasionally rate-limited).
+- Eval baseline (25 intents, live Render, 2026-12-22): 24/25, 0 violations; intent-5 failure (cheapest substitute in Pune) fixed with closest name/style substitution prompt rule.
 - Final eval (40 intents, live Render, 2026-12-22, commit `d51db8d`): **40/40 success, 0 constraint violations, 3.83 avg tool calls, $0 cost**.
-- B7 checks: full pytest 40 passed; secret scan of working tree + git history clean; 120 live descriptions checked with 0 raw/injection leaks; live SSE headers (`text/event-stream`, `Cache-Control: no-cache, no-transform`; app sets `X-Accel-Buffering: no`, stripped by Render/Cloudflare proxy) and order cancel verified.
-- Keep this log updated as frontend progress continues.
+- Security/hardening: secret scan clean; all 6 injected restaurant descriptions sanitized with zero leaks; SSE headers and order cancel verified live.
+- Frontend delivered and deployed on Vercel: streaming chat, tool trace, guardrail cards, markdown, preview gate, live cart, session history, smart scrolling, order filters/tracking, theme ink transition, toasts, accessibility and mobile polish.
+
+---
+
+<div align="center">
+
+**Built with ❤️ for Twiggy · Round 2 — December 2026**
+
+[⬆️ Back to top](#️-twiggy-genie)
+
+</div>
