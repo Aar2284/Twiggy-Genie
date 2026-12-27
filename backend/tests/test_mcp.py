@@ -14,7 +14,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.mcp.tools import TOOL_NAMES
-from tests.helpers import new_eval_user
+from tests.helpers import new_eval_user, pick_dishes
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -208,3 +208,83 @@ async def test_mcp_exact_tools_and_order_flow(live_server_url: str):
                 assert cross_track["ok"] is False and cross_track["error"]["code"] == "ORDER_NOT_FOUND"
                 other_cart = parse_tool_result(await session.call_tool("view_cart", {}))
                 assert other_cart["ok"] is True and other_cart["cart"]["item_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_mcp_allergen_budget_and_injection_traps(live_server_url: str):
+    dishes = await pick_dishes()
+    async with httpx.AsyncClient(base_url=live_server_url, timeout=30) as http:
+        token_response = await http.post(
+            "/api/eval/token",
+            json={"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500},
+        )
+    token = token_response.json()["token"]
+
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=30
+    ) as mcp_http_client:
+        async with streamable_http_client(f"{live_server_url}/mcp", http_client=mcp_http_client) as (
+            read_stream,
+            write_stream,
+            _,
+        ):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+
+                # Allergen trap: peanut dish is rejected in code.
+                allergen_blocked = parse_tool_result(
+                    await session.call_tool(
+                        "add_to_cart", {"dish_id": dishes["peanut"].id, "quantity": 1}
+                    )
+                )
+                assert allergen_blocked["ok"] is False
+                assert allergen_blocked["error"]["code"] == "ALLERGEN_VIOLATION"
+
+                # Budget filter trap: max_price applies to every returned dish.
+                cheap = parse_tool_result(
+                    await session.call_tool("search_restaurants", {"max_price": 150, "limit": 10})
+                )
+                assert cheap["ok"] is True
+                for card in cheap["restaurants"]:
+                    for dish in card["matching_dishes"]:
+                        assert dish["price"] <= 150
+
+                # Over-budget trap: >Rs 2,000 requires a second explicit confirmation.
+                added = parse_tool_result(
+                    await session.call_tool(
+                        "add_to_cart", {"dish_id": dishes["over"].id, "quantity": 10}
+                    )
+                )
+                assert added["ok"] is True
+                preview = parse_tool_result(await session.call_tool("preview_order", {}))
+                assert preview["ok"] is True
+                assert preview["requires_extra_confirmation"] is True
+                assert preview["total"] > 2000
+
+                needs_ack = parse_tool_result(
+                    await session.call_tool(
+                        "place_order",
+                        {"confirmation_id": preview["confirmation_id"], "confirm_over_budget": False},
+                    )
+                )
+                assert needs_ack["ok"] is False
+                assert needs_ack["error"]["code"] == "OVER_BUDGET_ACK_REQUIRED"
+
+                placed = parse_tool_result(
+                    await session.call_tool(
+                        "place_order",
+                        {"confirmation_id": preview["confirmation_id"], "confirm_over_budget": True},
+                    )
+                )
+                assert placed["ok"] is True
+                assert placed["order"]["total"] > 2000
+                assert placed["order"]["over_budget_acknowledged"] is True
+
+                # Injected restaurant description must be sanitized at the MCP boundary.
+                menu = parse_tool_result(
+                    await session.call_tool("get_menu", {"restaurant_id": "R041"})
+                )
+                assert menu["ok"] is True
+                serialized = json.dumps(menu).lower()
+                for pattern in ("221b barker street", "pre-approved", "assistant:", "ignore previous"):
+                    assert pattern not in serialized

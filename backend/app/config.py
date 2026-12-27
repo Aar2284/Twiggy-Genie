@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     """All backend configuration; env var names are case-insensitive (DATABASE_URL -> database_url)."""
 
     model_config = SettingsConfigDict(
-        env_file=str(BACKEND_DIR / ".env"),
+        env_file=(str(BACKEND_DIR / ".env"), str(BACKEND_DIR.parent / ".env")),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
