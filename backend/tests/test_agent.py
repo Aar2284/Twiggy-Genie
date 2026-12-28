@@ -562,6 +562,70 @@ async def test_unknown_cuisine_blocks_search_substitution_and_cart_replace(
     assert cart["item_count"] == 1
 
 
+async def test_unavailable_exact_dish_requires_user_to_choose_alternative(
+    client: httpx.AsyncClient, monkeypatch
+):
+    headers, _, _ = await new_eval_user(client, diet="veg", allergens=[], city="Pune")
+
+    turn1 = await run_chat_turn(
+        client,
+        headers,
+        "order 10 paneer biryanis for the office",
+        [
+            [
+                (
+                    "tool",
+                    "search_restaurants",
+                    {"query": "paneer biryani", "veg": True, "limit": 10},
+                )
+            ],
+            [("tool", "add_to_cart", {"dish_id": "D0412", "quantity": 10, "mode": "set"})],
+            [
+                (
+                    "tool",
+                    "ask_clarification",
+                    {
+                        "question": "Paneer biryani isn't available in Pune. Want Kadai Paneer (Special) or another paneer dish?",
+                        "options": ["Kadai Paneer (Special)", "Paneer Butter Masala"],
+                    },
+                )
+            ],
+        ],
+        None,
+        monkeypatch,
+    )
+    session_id = turn1["meta"]["session_id"]
+
+    added = tool_result_for(turn1, "add_to_cart")
+    assert added["ok"] is False
+    assert added["error"]["code"] == "SUBSTITUTION_CONFIRMATION_REQUIRED"
+    assert added["error"]["details"]["requested"] == "paneer biryani"
+    assert added["error"]["details"]["requires_user_choice"] is True
+    assert "Kadai Paneer (Special)" in added["error"]["details"]["alternatives"]
+    assert event_data(turn1, "preview") is None
+    assert event_data(turn1, "clarification") is not None
+    cart = (await client.get("/api/cart", headers=headers)).json()["cart"]
+    assert cart["item_count"] == 0
+
+    turn2 = await run_chat_turn(
+        client,
+        headers,
+        "get 10 Kadai Paneer (Special)",
+        [
+            [("tool", "add_to_cart", {"dish_id": "D0412", "quantity": 10, "mode": "set"})],
+            [("tool", "preview_order", {})],
+        ],
+        session_id,
+        monkeypatch,
+    )
+    added2 = tool_result_for(turn2, "add_to_cart")
+    assert added2["ok"] is True
+    preview = event_data(turn2, "preview")
+    assert preview is not None
+    assert [item["dish_id"] for item in preview["items"]] == ["D0412"]
+    assert preview["total"] == 2280.0
+
+
 async def test_premature_place_order_is_blocked(client: httpx.AsyncClient, monkeypatch):
     headers, _, _ = await new_eval_user(client)
     turn = await run_chat_turn(

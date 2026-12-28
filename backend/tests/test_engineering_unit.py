@@ -14,6 +14,7 @@ from app.agent.prompts import build_system_prompt, pending_state_prompt
 from app.agent.provider import ToolCallDelta
 from app.agent.yes_gate import (
     assistant_asks_cart_replace,
+    detect_unavailable_exact_request,
     explicitly_requests_cart_replace,
     extract_excluded_terms,
     extract_requested_max_eta_minutes,
@@ -222,6 +223,80 @@ def test_assistant_cart_replace_question_detection():
     assert not assistant_asks_cart_replace("I cleared your cart.")
     assert not assistant_asks_cart_replace("Would you like me to add it?")
     assert not assistant_asks_cart_replace("Your cart currently has 1 item.")
+
+
+def test_detect_unavailable_exact_request():
+    user_message = "order 10 paneer biryanis for the office"
+    paneer_only_result = {
+        "ok": True,
+        "restaurants": [
+            {
+                "name": "Masala Kitchen 17",
+                "cuisine": "North Indian",
+                "matching_dishes": [
+                    {"name": "Kadai Paneer (Special)"},
+                    {"name": "Paneer Butter Masala"},
+                ],
+            }
+        ],
+    }
+    missing = detect_unavailable_exact_request(
+        user_message,
+        {"query": "paneer biryani", "veg": True},
+        paneer_only_result,
+    )
+    assert missing is not None
+    assert missing["requested"] == "paneer biryani"
+    assert missing["requested_terms"] == ["paneer", "biryani"]
+    assert "Kadai Paneer (Special)" in missing["alternatives"]
+
+    exact_result = {
+        "ok": True,
+        "restaurants": [
+            {
+                "name": "Biryani House",
+                "cuisine": "Biryani",
+                "matching_dishes": [{"name": "Paneer Biryani"}],
+            }
+        ],
+    }
+    assert (
+        detect_unavailable_exact_request(
+            user_message,
+            {"query": "paneer biryani"},
+            exact_result,
+        )
+        is None
+    )
+
+    restaurant_result = {
+        "ok": True,
+        "restaurants": [{"name": "Spice House 7", "cuisine": "North Indian", "matching_dishes": []}],
+    }
+    assert (
+        detect_unavailable_exact_request(
+            "order from Spice House 7, whatever they recommend",
+            {"query": "Spice House 7"},
+            restaurant_result,
+        )
+        is None
+    )
+    assert (
+        detect_unavailable_exact_request(
+            "order something spicy under 300",
+            {"query": "something spicy"},
+            paneer_only_result,
+        )
+        is None
+    )
+    assert (
+        detect_unavailable_exact_request(
+            "order something spicy under 300",
+            {"query": "spicy"},
+            paneer_only_result,
+        )
+        is None
+    )
 
 
 def test_gate_decision_rules():

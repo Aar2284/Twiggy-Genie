@@ -17,6 +17,7 @@ from app.agent.provider import ChatProvider, get_provider
 from app.agent.yes_gate import (
     FULL_MEAL_EXCLUSION_TERMS,
     assistant_asks_cart_replace,
+    detect_unavailable_exact_request,
     explicitly_requests_cart_replace,
     extract_excluded_terms,
     extract_requested_max_eta_minutes,
@@ -371,6 +372,7 @@ async def stream_chat_turn(
         return
 
     pending_for_gate = pending_action
+    unavailable_exact_request: dict[str, Any] | None = None
     yield sse_event("meta", {"session_id": str(session_uuid), "message_id": str(assistant_uuid), "model": model_name})
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}, *history]
@@ -568,6 +570,33 @@ async def stream_chat_turn(
                                 }
                             if (
                                 blocked_error is None
+                                and unavailable_exact_request is not None
+                                and name in ("add_to_cart", "preview_order")
+                                and not (name == "add_to_cart" and args.get("mode") == "remove")
+                            ):
+                                requested = unavailable_exact_request.get("requested") or "that item"
+                                alternatives = unavailable_exact_request.get("alternatives") or []
+                                alternatives_text = (
+                                    ", ".join(str(item) for item in alternatives[:4])
+                                    if alternatives
+                                    else "the closest compatible dishes in your search results"
+                                )
+                                blocked_error = {
+                                    "code": "SUBSTITUTION_CONFIRMATION_REQUIRED",
+                                    "message": (
+                                        f"The user asked for {requested}, but there is no exact match in the "
+                                        "catalog. Do not add or preview a substitute automatically. Tell the user "
+                                        f"{requested} is unavailable, list alternatives ({alternatives_text}), "
+                                        "and ask whether they want one of those or something else. Only add after "
+                                        "the user explicitly chooses an alternative."
+                                    ),
+                                    "details": {
+                                        **unavailable_exact_request,
+                                        "requires_user_choice": True,
+                                    },
+                                }
+                            if (
+                                blocked_error is None
                                 and name == "add_to_cart"
                                 and bool(args.get("replace_cart"))
                                 and not explicitly_requests_cart_replace(user_message)
@@ -702,6 +731,14 @@ async def stream_chat_turn(
                     duration_ms = int((time.monotonic() - tool_started) * 1000)
 
                 ok = bool(result.get("ok"))
+                if (
+                    ok
+                    and name == "search_restaurants"
+                    and unavailable_exact_request is None
+                ):
+                    unavailable_exact_request = detect_unavailable_exact_request(
+                        user_message, args, result
+                    )
                 if (
                     ok
                     and pending_action

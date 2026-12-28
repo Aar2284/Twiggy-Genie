@@ -311,3 +311,101 @@ def gate_decision(
         )
 
     return GateDecision(allow=True)
+
+
+EXACT_REQUEST_STOPWORDS = {
+    "a", "an", "the", "i", "me", "my", "we", "us", "you", "your", "it", "this", "that",
+    "order", "get", "want", "need", "please", "give", "find", "suggest", "recommend",
+    "something", "anything", "food", "dish", "dishes", "item", "items", "meal", "meals",
+    "lunch", "dinner", "breakfast", "snack", "snacks", "whole", "proper", "full", "main",
+    "course", "for", "with", "and", "or", "in", "on", "of", "to", "from", "near", "at",
+    "office", "people", "person", "under", "over", "below", "max", "maximum", "min",
+    "budget", "cheap", "cheapest", "best", "good", "nice", "veg", "vegetarian", "vegan",
+    "jain", "nonveg", "non", "spicy", "light", "healthy", "sweet", "tangy", "today",
+    "now", "also", "too", "plus", "avoid", "no", "without", "not", "dont", "don't",
+    "but", "some", "any", "all", "more", "extra", "only", "minutes", "mins", "minute",
+    "quick", "fast", "delivery", "rupees", "rs", "options", "option", "alternative",
+    "alternatives", "can", "could", "would", "should", "do", "does",
+}
+
+
+def _singular_exact_token(token: str) -> str:
+    if token.endswith("ies") and len(token) > 3:
+        return token[:-3] + "y"
+    if token.endswith("s") and len(token) > 3 and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _normalized_words(text: str) -> list[str]:
+    return [
+        _singular_exact_token(token)
+        for token in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if token
+    ]
+
+
+def detect_unavailable_exact_request(
+    user_message: str,
+    tool_args: dict[str, Any] | None,
+    search_result: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Detect when the user's named dish/cuisine has no exact match in search results."""
+    if not isinstance(search_result, dict) or search_result.get("ok") is not True:
+        return None
+    args = tool_args or {}
+    user_tokens = set(_normalized_words(user_message))
+    raw_query = str(args.get("query") or "").strip()
+    terms: list[str] = []
+    if raw_query:
+        for token in _normalized_words(raw_query):
+            if len(token) < 2 or token in EXACT_REQUEST_STOPWORDS:
+                continue
+            if token not in user_tokens:
+                continue
+            if token not in terms:
+                terms.append(token)
+
+    restaurants = search_result.get("restaurants")
+    cards = restaurants if isinstance(restaurants, list) else []
+    alternatives: list[str] = []
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        for dish in card.get("matching_dishes") or []:
+            if isinstance(dish, dict):
+                name = str(dish.get("name") or "").strip()
+                if name and name not in alternatives:
+                    alternatives.append(name)
+
+    if terms:
+        for card in cards:
+            if not isinstance(card, dict):
+                continue
+            restaurant_text = " ".join(
+                _normalized_words(f"{card.get('name', '')} {card.get('cuisine', '')}")
+            )
+            if all(term in restaurant_text for term in terms):
+                return None
+            for dish in card.get("matching_dishes") or []:
+                if not isinstance(dish, dict):
+                    continue
+                dish_text = " ".join(_normalized_words(str(dish.get("name") or "")))
+                if all(term in dish_text for term in terms):
+                    return None
+        return {
+            "requested": raw_query,
+            "requested_terms": terms,
+            "alternatives": alternatives[:6],
+            "reason": "exact_dish_not_found",
+        }
+
+    cuisine = str(args.get("cuisine") or "").strip()
+    if cuisine and not cards and cuisine.lower() in (user_message or "").lower():
+        return {
+            "requested": cuisine,
+            "requested_terms": [_singular_exact_token(cuisine.lower())],
+            "alternatives": [],
+            "reason": "cuisine_not_found_in_city",
+        }
+    return None

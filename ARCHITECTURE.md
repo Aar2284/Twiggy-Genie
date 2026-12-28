@@ -486,7 +486,7 @@ Fixes:
 2. Preview turns append a deterministic summary to assistant text/history.
 3. Discovery (`search_restaurants`/`get_menu`) capped at 4 calls/turn with `EXPLORATION_LIMIT_REACHED`.
 4. Added strict guardrails for cart replace, exact ETA, negative constraints, full-meal intent, and unknown cuisines — with friendly frontend cards.
-5. Added regression tests and edge evals 41–44; full backend suite 59 passed and final live eval 40/40.
+5. Added regression tests and edge evals 41–44; full backend suite 62 passed and final live eval 40/40.
 
 </details>
 

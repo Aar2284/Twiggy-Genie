@@ -320,7 +320,7 @@ Returns a JWT valid on both `/api/*` and `/mcp` as `Authorization: Bearer <token
 
 | Suite | Command | Result |
 | :--- | :--- | :---: |
-| 🧪 Backend pytest | `cd backend && pytest -q` | ✅ **59 passed** (live tests excluded) |
+| 🧪 Backend pytest | `cd backend && pytest -q` | ✅ **62 passed** (live tests excluded) |
 | 🎨 Frontend Vitest | `cd frontend && npm test` | ✅ **49 passed** |
 | 🧹 TypeScript | `cd frontend && npm run typecheck` | ✅ clean |
 | 📦 Production build | `cd frontend && npm run build` | ✅ clean |
